@@ -11,6 +11,7 @@
 #include <iomanip>
 #include <thread>
 #include <chrono>
+#include "../libs/QuickHull/QuickHull.hpp"
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -22,6 +23,7 @@ const float eu = 2.71828182845904523536f; // Euler's number
 const float k = 8.9875517923e9f; // Coulomb's constant
 const float a0 = 52.9f; // Bohr radius in pm
 const float electron_r = 1.0f;
+const float fieldRes = 50.0f;
 
 // ================= Engine ================= //
 struct Particle;
@@ -135,6 +137,11 @@ struct Engine {
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glfwMakeContextCurrent(window);
         glEnable(GL_DEPTH_TEST);
+
+        // Enable alpha blending for transparent objects
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
         // init glew
         glewExperimental = GL_TRUE;
         GLenum glewErr = glewInit();
@@ -362,6 +369,72 @@ vector<Particle> particles{
     Particle(8.7f, vec4(1.0f, 0.0f, 0.0f, 1.0f), vec3(0.0f, 0.0f, 0.0f)), // nucleus
 };
 
+// --- ADD: simple Cube type for red cubes ---
+struct Cube {
+    GLuint VAO = 0u, VBO = 0u;
+    vec3 position;
+    vec4 color;
+    vector<float> vertices;
+    float size = 20.0f;        // store size so we can compute bounds
+    int particleCount = 0;     // current cached count
+
+    Cube(vec3 pos, vec4 col, float size_ = 20.0f) : position(pos), color(col), size(size_) {
+        float hs = size * 0.5f;
+        // 12 triangles (36 vertices) for a cube centered at origin
+        vertices = {
+            -hs,-hs,-hs,  hs,-hs,-hs,  hs, hs,-hs,
+             hs, hs,-hs, -hs, hs,-hs, -hs,-hs,-hs,
+
+            -hs,-hs, hs,  hs,-hs, hs,  hs, hs, hs,
+             hs, hs, hs, -hs, hs, hs, -hs,-hs, hs,
+
+            -hs, hs,-hs, -hs, hs, hs, -hs,-hs, hs,
+            -hs,-hs, hs, -hs,-hs,-hs, -hs, hs,-hs,
+
+             hs, hs,-hs,  hs, hs, hs,  hs,-hs, hs,
+             hs,-hs, hs,  hs,-hs,-hs,  hs, hs,-hs,
+
+            -hs,-hs,-hs, -hs,-hs, hs,  hs,-hs, hs,
+             hs,-hs, hs,  hs,-hs,-hs, -hs,-hs,-hs,
+
+            -hs, hs,-hs,  hs, hs,-hs,  hs, hs, hs,
+             hs, hs, hs, -hs, hs, hs, -hs, hs,-hs
+        };
+        engine.CreateVBOVAO(VAO, VBO, vertices.data(), vertices.size());
+    }
+
+    // update particleCount by checking how many particles lie inside the cube bounds
+    void updateParticleCount(const vector<Particle>& particles) {
+        int count = 0;
+        float half = size * 0.5f;
+        float minX = position.x - half, maxX = position.x + half;
+        float minY = position.y - half, maxY = position.y + half;
+        float minZ = position.z - half, maxZ = position.z + half;
+        for (const auto &p : particles) {
+            const vec3 &pos = p.position;
+            if (pos.x >= minX && pos.x < maxX &&
+                pos.y >= minY && pos.y < maxY &&
+                pos.z >= minZ && pos.z < maxZ) {
+                ++count;
+            }
+        }
+        particleCount = count;
+    }
+
+    void Draw(GLint objectColorLoc, GLint modelLoc) {
+        glUniform4f(objectColorLoc, color.r, color.g, color.b, color.a);
+        glm::mat4 model = glm::mat4(1.0f);
+        model = glm::translate(model, position);
+        glUniformMatrix4fv(modelLoc, 1, GL_FALSE, glm::value_ptr(model));
+        glBindVertexArray(VAO);
+        glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(vertices.size() / 3));
+        glBindVertexArray(0);
+    }
+};
+
+// ADD global cubes container
+vector<Cube> cubes;
+
 float radialProbability1s(float r) {
     float r_bohr = r / a0;
     return 4.0 * r_bohr*r_bohr * exp(-2.0 * r_bohr);
@@ -457,59 +530,90 @@ void sample2p_x() {
     }
 }
 
-// ================= Main ================= //
+// ------------- MAIN -------------- //
 int main () {
     setupCameraCallbacks(engine.window);
     GLint modelLoc = glGetUniformLocation(engine.shaderProgram, "model");
     GLint objectColorLoc = glGetUniformLocation(engine.shaderProgram, "objectColor");
     glUseProgram(engine.shaderProgram);
 
+    // ---- GENERATE PARTICLES ---- //
     for (int i = 0; i < 10000; ++i) {
-        sample1s();
-        //sample2s();
+        // sample1s();
+        // //sample2s();
         sample2p_x();
     }
-    // for(float r = 0.0f; r <= (10.0*a0); r += 1.0f) {
-    //     cout << fixed << setprecision(3); // set 3 decimal places
-    //     cout << "radius = " << r / a0 
-    //         << " a0,       probability of electron = " 
-    //         << radialProbability2p(r) 
-    //         << endl;
-    // }
+
+    for(float x = -500; x < 500; x+=fieldRes){
+        for(float y = -500; y < 500; y+=fieldRes){
+            for(float z = -500; z < 500; z+=fieldRes){
+                // create a small red cube at each grid point
+                cubes.emplace_back(vec3(x, y, z), vec4(1.0f, 0.0f, 0.0f, 0.05f), fieldRes);
+                Cube &c = cubes[cubes.size() - 1];
+                int count = 0;
+                float half = c.size * 0.5f;
+                float minX = c.position.x - half, maxX = c.position.x + half;
+                float minY = c.position.y - half, maxY = c.position.y + half;
+                float minZ = c.position.z - half, maxZ = c.position.z + half;
+
+                for (const auto &p : particles) {
+                    const vec3 &pos = p.position;
+                    if (pos.x >= minX && pos.x < maxX &&
+                        pos.y >= minY && pos.y < maxY &&
+                        pos.z >= minZ && pos.z < maxZ) {
+                        ++count;
+                    }
+                }
+                c.particleCount = count;
+                c.color.a = (count / 500.0f);
+            }
+        }
+    }
+
+    // -------- MAIN LOOP -------- //
     auto lastSampleTime = std::chrono::steady_clock::now();
     const std::chrono::milliseconds sampleInterval(100); // 0.1s
+
     while (!glfwWindowShouldClose(engine.window)) {
         engine.run();
-        
+
+        // ---- DRAW GRID ----
         grid.Draw(objectColorLoc);
 
-        // auto now = std::chrono::steady_clock::now();
-        // if (now - lastSampleTime >= sampleInterval) {
-        //     for (int i = 0; i < 2000; ++i) {
-        //         sample1s();
-        //         sample2s();
-        //         sample2p_x();
-        //     }
-        //     lastSampleTime = now;
-        // }
-
+        // ---- DRAW PARTICLES ----
         for (auto& p : particles) {
-
             p.Draw(objectColorLoc, modelLoc);
-
-            
             glDrawArrays(GL_TRIANGLES, 0, p.vertices.size() / 3);
         }
-        //particles.erase(particles.begin() + 1, particles.end()); // Keep nucleus only
+
+        // ---- UPDATE CUBE COUNTS ----
+        for (auto &c : cubes) {
+            c.updateParticleCount(particles);
+        }
+
+        // ---- DRAW RED CUBES ----
+        // draw transparent cubes back-to-front (simple approach: disable depth writes)
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE); // don't write to depth buffer so blending works
+        for (auto& c : cubes) {
+            c.Draw(objectColorLoc, modelLoc);
+        }
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
 
         glfwSwapBuffers(engine.window);
         glfwPollEvents();
     }
 
-
+    // ---- CLEAN UP ----
     for (auto& p : particles) {
         glDeleteVertexArrays(1, &p.VAO);
         glDeleteBuffers(1, &p.VBO);
+    }
+    for (auto& c : cubes) {
+        glDeleteVertexArrays(1, &c.VAO);
+        glDeleteBuffers(1, &c.VBO);
     }
     glfwDestroyWindow(engine.window);
     glfwTerminate();
