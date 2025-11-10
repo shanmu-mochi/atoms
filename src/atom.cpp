@@ -107,7 +107,6 @@ struct Camera {
 };
 Camera camera;
 
-
 struct Engine {
 
     // opengl vars
@@ -265,6 +264,8 @@ void setupCameraCallbacks(GLFWwindow* window) {
         cam->processScroll(xoffset, yoffset);
     });
 }
+
+
 // ================= Objects ================= //
 struct Grid {
     GLuint gridVAO, gridVBO;
@@ -383,56 +384,25 @@ vector<Particle> particles{
     Particle(8.7f, vec4(1.0f, 0.0f, 0.0f, 1.0f), vec3(0.0f, 0.0f, 0.0f)), // nucleus
 };
 
-// --- ADD: simple Cube type for red cubes ---
-struct Cube {
-    GLuint VAO = 0u, VBO = 0u;
+
+struct Dumbbell {
+    GLuint VAO, VBO;
     vec3 position;
+    float radius;
+    float elongation;
     vec4 color;
     vector<float> vertices;
-    float size = 20.0f;        // store size so we can compute bounds
-    int particleCount = 0;     // current cached count
+    float p1, p2, p3, p4, p5; 
+    char axis;
 
-    Cube(vec3 pos, vec4 col, float size_ = 20.0f) : position(pos), color(col), size(size_) {
-        float hs = size * 0.5f;
-        // 12 triangles (36 vertices) for a cube centered at origin
-        vertices = {
-            -hs,-hs,-hs,  hs,-hs,-hs,  hs, hs,-hs,
-             hs, hs,-hs, -hs, hs,-hs, -hs,-hs,-hs,
-
-            -hs,-hs, hs,  hs,-hs, hs,  hs, hs, hs,
-             hs, hs, hs, -hs, hs, hs, -hs,-hs, hs,
-
-            -hs, hs,-hs, -hs, hs, hs, -hs,-hs, hs,
-            -hs,-hs, hs, -hs,-hs,-hs, -hs, hs,-hs,
-
-             hs, hs,-hs,  hs, hs, hs,  hs,-hs, hs,
-             hs,-hs, hs,  hs,-hs,-hs,  hs, hs,-hs,
-
-            -hs,-hs,-hs, -hs,-hs, hs,  hs,-hs, hs,
-             hs,-hs, hs,  hs,-hs,-hs, -hs,-hs,-hs,
-
-            -hs, hs,-hs,  hs, hs,-hs,  hs, hs, hs,
-             hs, hs, hs, -hs, hs, hs, -hs, hs,-hs
-        };
+    Dumbbell(float maxRad2p1, float maxRad2p2, float maxRad2p3, float maxRad2p4, float maxRad2p5, char axis) : p1(maxRad2p1), p2(maxRad2p2), p3(maxRad2p3), p4(maxRad2p4), p5(maxRad2p5), axis(axis)
+    {
+        vertices = DrawDumbell(p1, p2, p3, p4, p5, axis);
         engine.CreateVBOVAO(VAO, VBO, vertices.data(), vertices.size());
-    }
 
-    // update particleCount by checking how many particles lie inside the cube bounds
-    void updateParticleCount(const vector<Particle>& particles) {
-        int count = 0;
-        float half = size * 0.5f;
-        float minX = position.x - half, maxX = position.x + half;
-        float minY = position.y - half, maxY = position.y + half;
-        float minZ = position.z - half, maxZ = position.z + half;
-        for (const auto &p : particles) {
-            const vec3 &pos = p.position;
-            if (pos.x >= minX && pos.x < maxX &&
-                pos.y >= minY && pos.y < maxY &&
-                pos.z >= minZ && pos.z < maxZ) {
-                ++count;
-            }
-        }
-        particleCount = count;
+        // sensible defaults so we actually see it
+        position = vec3(0.0f);
+        color = vec4(1.0f, 0.5f, 1.0f, 0.1f); // magenta, opaque by default
     }
 
     void Draw(GLint objectColorLoc, GLint modelLoc) {
@@ -441,13 +411,69 @@ struct Cube {
         model = glm::translate(model, position);
         glUniformMatrix4fv(modelLoc, 1, GL_FALSE, glm::value_ptr(model));
         glBindVertexArray(VAO);
-        glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(vertices.size() / 3));
+        glLineWidth(2.0f); // optional: make lines thicker
+        glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(vertices.size() / 3)); // draw the stored line segments
         glBindVertexArray(0);
     }
+    vector<float> DrawDumbell(float maxRad2p1, float maxRad2p2, float maxRad2p3, float maxRad2p4, float maxRad2p5, char axis) {
+        vector<float> vertices;
+        int segments = 40; // Number of points per circle
+
+        float centers[5] = { 100.0f, 200.0f, 300.0f, 400.0f, 500.0f };
+        float radii[5] = { maxRad2p1, maxRad2p2, maxRad2p3, maxRad2p4, maxRad2p5 };
+
+
+        vertices.insert(vertices.end(), {0.0, 0.0f, 0.0});
+        // Loop through the strips (4 strips total)
+        for (int i = 0; i < 4; ++i) {
+            float r1 = radii[i];
+            float y1 = centers[i];
+            float r2 = radii[i+1];
+            float y2 = centers[i+1];
+
+            for (int j = 0; j < segments; ++j) {
+                float theta1 = (float)j / segments * 2.0f * M_PI;
+                float theta2 = (float)(j + 1) / segments * 2.0f * M_PI;
+
+                // Define the four corners of the quad (two on ring i, two on ring i+1)
+                vec3 vA, vB, vC, vD; // vA and vB on ring i, vC and vD on ring i+1
+
+                if (axis == 'y') {
+                    vA = vec3(r1 * cos(theta1), y1, r1 * sin(theta1));
+                    vB = vec3(r1 * cos(theta2), y1, r1 * sin(theta2));
+                    vC = vec3(r2 * cos(theta1), y2, r2 * sin(theta1));
+                    vD = vec3(r2 * cos(theta2), y2, r2 * sin(theta2));
+                } 
+                else if (axis == 'x') {
+                    // You need to adjust for X-axis orientation
+                    vA = vec3(y1, r1 * cos(theta1), r1 * sin(theta1));
+                    vB = vec3(y1, r1 * cos(theta2), r1 * sin(theta2));
+                    vC = vec3(y2, r2 * cos(theta1), r2 * sin(theta1));
+                    vD = vec3(y2, r2 * cos(theta2), r2 * sin(theta2));
+                } 
+                // ... (Handle 'z' axis similarly) ...
+
+                // --- Quad (vA, vB, vD, vC) -> Two Triangles ---
+
+                // Triangle 1: vA-vB-vC
+                vertices.insert(vertices.end(), {vA.x, vA.y, vA.z});
+                vertices.insert(vertices.end(), {vB.x, vB.y, vB.z});
+                vertices.insert(vertices.end(), {vC.x, vC.y, vC.z});
+
+                // Triangle 2: vB-vD-vC
+                vertices.insert(vertices.end(), {vB.x, vB.y, vB.z});
+                vertices.insert(vertices.end(), {vD.x, vD.y, vD.z});
+                vertices.insert(vertices.end(), {vC.x, vC.y, vC.z});
+            }
+        }
+
+        //vertices.insert(vertices.end(), {0.0, 0.0f, 0.0});
+        
+        return vertices;
+    }
+
 };
 
-// ADD global cubes container
-vector<Cube> cubes;
 
 // ================= Probability functions ================= //
 float radialProbability1s(float r) {
@@ -555,7 +581,7 @@ void sample2p_x() {
     vec3 electronPos = engine.sphericalToCartesian(r, theta, phi);
 
     // Keep one lobe for visualization
-    if (electronPos.z > 0 || electronPos.y < 0) {
+    if (true) {
         particles.emplace_back(electron_r, vec4(1.0f, 0.0f, 0.0f, 1.0f), electronPos, "2p_x"); // red for 2p_x
     }
 }
@@ -639,32 +665,12 @@ int main () {
         //sample2p_y();
         //sample2p_z();
         //sample3p_z();
-    }
-
-    for(float x = -500; x < 500; x+=fieldRes){
-        for(float y = -500; y < 500; y+=fieldRes){
-            for(float z = -500; z < 500; z+=fieldRes){
-                // create a small red cube at each grid point
-                cubes.emplace_back(vec3(x, y, z), vec4(1.0f, 0.0f, 0.0f, 0.05f), fieldRes);
-                Cube &c = cubes[cubes.size() - 1];
-                int count = 0;
-                float half = c.size * 0.5f;
-                float minX = c.position.x - half, maxX = c.position.x + half;
-                float minY = c.position.y - half, maxY = c.position.y + half;
-                float minZ = c.position.z - half, maxZ = c.position.z + half;
-
-                for (const auto &p : particles) {
-                    const vec3 &pos = p.position;
-                    if (pos.x >= minX && pos.x < maxX &&
-                        pos.y >= minY && pos.y < maxY &&
-                        pos.z >= minZ && pos.z < maxZ) {
-                        ++count;
-                    }
-                }
-                c.particleCount = count;
-                c.color.a = (count / 50.0f);
-            }
-        }
+        // sample1s();
+        // sample1s();
+        // sample2s();
+        // sample2s();
+        // sample2p_x();
+        // sample2p_x();
     }
 
     // -------- MAIN LOOP -------- //
@@ -673,14 +679,22 @@ int main () {
 
     float maxRad1s = 0.0f;
     float maxRad2s = 0.0f;
+    float maxRad2p1 = 0.0f;
+    float maxRad2p2 = 0.0f;
+    float maxRad2p3 = 0.0f;
+    float maxRad2p4 = 0.0f;
+    float maxRad2p5 = 0.0f;
+
+    // ------------------ RENDERING LOOP ------------------
     while (!glfwWindowShouldClose(engine.window)) {
-        //maxRad1s = 0.0f;
-        //maxRad2s = 0.0f;
+        // maxRad1s = 0.0f;
+        // maxRad2s = 0.0f;
         engine.run();
 
         // ---- DRAW GRID ----
         grid.Draw(objectColorLoc);
 
+        // ---- SAMPLE NEW PARTICLES PERIODICALLY ----
         sample1s();
         sample1s();
         sample2s();
@@ -688,7 +702,7 @@ int main () {
         sample2p_y();
         sample2p_y();
 
-        // ---- DRAW PARTICLES ----
+        // ------------------ DRAW PARTICLES ------------------
         for (auto& p : particles) {
             p.Draw(objectColorLoc, modelLoc);
             glDrawArrays(GL_TRIANGLES, 0, p.vertices.size() / 3);
@@ -704,42 +718,65 @@ int main () {
                     maxRad2s = r;
                 }
             }
+            if (p.orbital == "2p_x") {
+                float x = p.position.x;
+                float r = sqrt(p.position.x * p.position.x + p.position.z * p.position.z);  // distance from y-axis
+
+                if (x < 100.0f) {
+                    if (r > maxRad2p1) {
+                        maxRad2p1 = r;
+                        //cout << "maxRad2p1: " << maxRad2p1 << "\n";
+                    }
+                } else if (x < 200.0f) {
+                    if (r > maxRad2p2) {
+                        maxRad2p2 = r;
+                        //cout << "maxRad2p2: " << maxRad2p2 << "\n";
+                    }
+                } else if (x < 300.0f) {
+                    if (r > maxRad2p3) {
+                        maxRad2p3 = r;
+                        //cout << "maxRad2p3: " << maxRad2p3 << "\n";
+                    }
+                } else if (x < 400.0f) {
+                    if (r > maxRad2p4) {
+                        maxRad2p4 = r;
+                        //cout << "maxRad2p4: " << maxRad2p4 << "\n";
+                    }
+                } else if (x < 500.0f) {
+                    if (r > maxRad2p5) {
+                        maxRad2p5 = r;
+                        //cout << "maxRad2p5: " << maxRad2p5 << "\n";
+                    }
+                }
+            }
         }
-        //cout<< "Particles: " << particles.size() << " | Max 1s radius: " << maxRad1s << " pm\r" << flush;
+        
+
 
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_FALSE); // disable depth writes for transparency
 
         
-        Particle orbital = Particle(maxRad1s, vec4(1.0f, 1.0f, 0.0f, 0.05f), vec3(0.0f, 0.0f, 0.0f));
+        // ------------------ DRAW ORBITALS ------------------
+        Particle orbital = Particle(maxRad1s, vec4(1.0f, 1.0f, 0.0f, 0.1f), vec3(0.0f, 0.0f, 0.0f));
         orbital.Draw(objectColorLoc, modelLoc);
         glDrawArrays(GL_TRIANGLES, 0, orbital.vertices.size() / 3);
         glBindVertexArray(0);
 
-        Particle orbital2 = Particle(maxRad2s, vec4(0.0f, 1.0f, 1.0f, 0.05f), vec3(0.0f, 0.0f, 0.0f));
+        Particle orbital2 = Particle(maxRad2s, vec4(0.0f, 1.0f, 1.0f, 0.1f), vec3(0.0f, 0.0f, 0.0f));
         orbital2.Draw(objectColorLoc, modelLoc);
         glDrawArrays(GL_TRIANGLES, 1, orbital2.vertices.size() / 3);
         glBindVertexArray(1);
 
-        // ---- DRAW RED CUBES ----
-        // draw transparent cubes back-to-front (simple approach: disable depth writes)
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glDepthMask(GL_FALSE); // don't write to depth buffer so blending works
-        for (auto& c : cubes) {
-            //c.color.a = c.particleCount;
-            c.Draw(objectColorLoc, modelLoc);
-        }
+        Dumbbell dumb = Dumbbell(maxRad2p1, maxRad2p2, maxRad2p3, maxRad2p4, maxRad2p5, 'x');
+        dumb.Draw(objectColorLoc, modelLoc);
+        
+
+        // particles.erase(particles.begin() + 1, particles.end());
+
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
-        // ---- UPDATE CUBE COUNTS ----
-        for (auto &c : cubes) {
-            c.updateParticleCount(particles);
-        }
-
-        particles.erase(particles.begin() + 1, particles.end());
-
         glfwSwapBuffers(engine.window);
         glfwPollEvents();
     }
@@ -749,10 +786,8 @@ int main () {
         glDeleteVertexArrays(1, &p.VAO);
         glDeleteBuffers(1, &p.VBO);
     }
-    for (auto& c : cubes) {
-        glDeleteVertexArrays(1, &c.VAO);
-        glDeleteBuffers(1, &c.VBO);
-    }
+
+    
     glfwDestroyWindow(engine.window);
     glfwTerminate();
     return 0;
