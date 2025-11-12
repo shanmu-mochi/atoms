@@ -11,7 +11,6 @@
 #include <iomanip>
 #include <thread>
 #include <chrono>
-#include "../libs/QuickHull/QuickHull.hpp"
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -126,6 +125,7 @@ struct Engine {
             cerr << "GLFW init failed\n";
             exit(EXIT_FAILURE);
         }
+
         // create window
         window = glfwCreateWindow(WIDTH, HEIGHT, "Quantum Simulation by kavan G", nullptr, nullptr);
         if (!window) {
@@ -298,6 +298,10 @@ struct Grid {
         float step = size / divisions;
         float halfSize = size / 2.0f;
 
+        // amount to extend the central X-axis line (in same units as size)
+        float extra = step * 3.0f; // adjust this factor to make the line stick out more/less
+        int midZ = divisions / 2;
+
         // x axis
         for (int yStep = 3; yStep <= 3; ++yStep) {
             float y = 0;
@@ -306,6 +310,17 @@ struct Grid {
                 for (int xStep = 0; xStep < divisions; ++xStep) {
                     float xStart = -halfSize + xStep * step;
                     float xEnd = xStart + step;
+
+                    // If this is the central line (middle z), extend the very first and last segment
+                    if (zStep == midZ) {
+                        if (xStep == 0) {
+                            xStart -= extra; // extend left end
+                        }
+                        if (xStep == divisions - 1) {
+                            xEnd += extra;   // extend right end
+                        }
+                    }
+
                     vertices.push_back(xStart); vertices.push_back(y); vertices.push_back(z);
                     vertices.push_back(xEnd);   vertices.push_back(y); vertices.push_back(z);
                 }
@@ -384,27 +399,26 @@ vector<Particle> particles{
     Particle(8.7f, vec4(1.0f, 0.0f, 0.0f, 1.0f), vec3(0.0f, 0.0f, 0.0f)), // nucleus
 };
 
-
 struct Dumbbell {
     GLuint VAO, VBO;
     vec3 position;
-    float radius;
-    float elongation;
     vec4 color;
     vector<float> vertices;
-    float p1, p2, p3, p4, p5; 
     char axis;
+    float max2px;
+    float max2py;
+    float max2pz;
 
-    Dumbbell(float maxRad2p1, float maxRad2p2, float maxRad2p3, float maxRad2p4, float maxRad2p5, char axis) : p1(maxRad2p1), p2(maxRad2p2), p3(maxRad2p3), p4(maxRad2p4), p5(maxRad2p5), axis(axis)
+    // New constructor signature
+    Dumbbell(float max2px, float max2py, float max2pz, char axis) : axis(axis), max2px(max2px), max2py(max2py), max2pz(max2pz)
     {
-        vertices = DrawDumbell(p1, p2, p3, p4, p5, axis);
+        vertices = DrawDumbell(); // No more arguments needed for DrawDumbell
         engine.CreateVBOVAO(VAO, VBO, vertices.data(), vertices.size());
 
-        // sensible defaults so we actually see it
         position = vec3(0.0f);
-        color = vec4(1.0f, 0.5f, 1.0f, 0.1f); // magenta, opaque by default
+        color = vec4(1.0f, 0.5f, 1.0f, 0.1f);
     }
-
+    
     void Draw(GLint objectColorLoc, GLint modelLoc) {
         glUniform4f(objectColorLoc, color.r, color.g, color.b, color.a);
         glm::mat4 model = glm::mat4(1.0f);
@@ -415,65 +429,120 @@ struct Dumbbell {
         glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(vertices.size() / 3)); // draw the stored line segments
         glBindVertexArray(0);
     }
-    vector<float> DrawDumbell(float maxRad2p1, float maxRad2p2, float maxRad2p3, float maxRad2p4, float maxRad2p5, char axis) {
+    
+    vector<float> DrawDumbell() {
         vector<float> vertices;
-        int segments = 40; // Number of points per circle
+        int sectorCount = 36;
+        int stackCount = 18;
 
-        float centers[5] = { 100.0f, 200.0f, 300.0f, 400.0f, 500.0f };
-        float radii[5] = { maxRad2p1, maxRad2p2, maxRad2p3, maxRad2p4, maxRad2p5 };
+        float rx = max2px / 2.0f; // radius x
+        float ry = max2py;        // radius y
+        float rz = max2pz;        // radius z
+        float centerX = rx;       // right sphere
+        float centerXMirror = -rx; // left sphere
 
+        // store points for one sphere
+        vector<vec3> points((stackCount + 1) * (sectorCount + 1));
 
-        vertices.insert(vertices.end(), {0.0, 0.0f, 0.0});
-        // Loop through the strips (4 strips total)
-        for (int i = 0; i < 4; ++i) {
-            float r1 = radii[i];
-            float y1 = centers[i];
-            float r2 = radii[i+1];
-            float y2 = centers[i+1];
+        // build first sphere
+        // vertices.push_back(rx);
+        // vertices.push_back(0.0);
+        // vertices.push_back(0.0);
+        // vertices.push_back(-rx);
+        // vertices.push_back(0.0);
+        // vertices.push_back(0.0);
+        for (int i = 0; i <= stackCount; ++i) {
+            float stackAngle = M_PI / 2 - i * (M_PI / stackCount);
+            float xy = cosf(stackAngle);
+            float y = ry * sinf(stackAngle);
 
-            for (int j = 0; j < segments; ++j) {
-                float theta1 = (float)j / segments * 2.0f * M_PI;
-                float theta2 = (float)(j + 1) / segments * 2.0f * M_PI;
-
-                // Define the four corners of the quad (two on ring i, two on ring i+1)
-                vec3 vA, vB, vC, vD; // vA and vB on ring i, vC and vD on ring i+1
-
-                if (axis == 'y') {
-                    vA = vec3(r1 * cos(theta1), y1, r1 * sin(theta1));
-                    vB = vec3(r1 * cos(theta2), y1, r1 * sin(theta2));
-                    vC = vec3(r2 * cos(theta1), y2, r2 * sin(theta1));
-                    vD = vec3(r2 * cos(theta2), y2, r2 * sin(theta2));
-                } 
-                else if (axis == 'x') {
-                    // You need to adjust for X-axis orientation
-                    vA = vec3(y1, r1 * cos(theta1), r1 * sin(theta1));
-                    vB = vec3(y1, r1 * cos(theta2), r1 * sin(theta2));
-                    vC = vec3(y2, r2 * cos(theta1), r2 * sin(theta1));
-                    vD = vec3(y2, r2 * cos(theta2), r2 * sin(theta2));
-                } 
-                // ... (Handle 'z' axis similarly) ...
-
-                // --- Quad (vA, vB, vD, vC) -> Two Triangles ---
-
-                // Triangle 1: vA-vB-vC
-                vertices.insert(vertices.end(), {vA.x, vA.y, vA.z});
-                vertices.insert(vertices.end(), {vB.x, vB.y, vB.z});
-                vertices.insert(vertices.end(), {vC.x, vC.y, vC.z});
-
-                // Triangle 2: vB-vD-vC
-                vertices.insert(vertices.end(), {vB.x, vB.y, vB.z});
-                vertices.insert(vertices.end(), {vD.x, vD.y, vD.z});
-                vertices.insert(vertices.end(), {vC.x, vC.y, vC.z});
+            for (int j = 0; j <= sectorCount; ++j) {
+                float sectorAngle = j * (2 * M_PI / sectorCount);
+                float x = rx * xy * cosf(sectorAngle) + centerX;
+                float z = rz * xy * sinf(sectorAngle);
+                points[i * (sectorCount + 1) + j] = vec3(x, y, z);
             }
         }
 
-        //vertices.insert(vertices.end(), {0.0, 0.0f, 0.0});
-        
+        // build triangles for right sphere
+        for (int i = 0; i < stackCount; ++i) {
+            for (int j = 0; j < sectorCount; ++j) {
+                int first = i * (sectorCount + 1) + j;
+                int second = first + sectorCount + 1;
+
+                // triangle 1
+                vertices.push_back(points[first].x);
+                vertices.push_back(points[first].y);
+                vertices.push_back(points[first].z);
+
+                vertices.push_back(points[second].x);
+                vertices.push_back(points[second].y);
+                vertices.push_back(points[second].z);
+
+                vertices.push_back(points[first + 1].x);
+                vertices.push_back(points[first + 1].y);
+                vertices.push_back(points[first + 1].z);
+
+                // triangle 2
+                vertices.push_back(points[first + 1].x);
+                vertices.push_back(points[first + 1].y);
+                vertices.push_back(points[first + 1].z);
+
+                vertices.push_back(points[second].x);
+                vertices.push_back(points[second].y);
+                vertices.push_back(points[second].z);
+
+                vertices.push_back(points[second + 1].x);
+                vertices.push_back(points[second + 1].y);
+                vertices.push_back(points[second + 1].z);
+            }
+        }
+
+        // now build mirrored sphere by flipping X
+        for (int i = 0; i < points.size(); ++i) {
+            vec3 p = points[i];
+            p.x = -p.x; // mirror along x-axis
+            points[i] = p;
+        }
+
+        // build triangles for mirrored sphere
+        for (int i = 0; i < stackCount; ++i) {
+            for (int j = 0; j < sectorCount; ++j) {
+                int first = i * (sectorCount + 1) + j;
+                int second = first + sectorCount + 1;
+
+                // triangle 1
+                vertices.push_back(points[first].x);
+                vertices.push_back(points[first].y);
+                vertices.push_back(points[first].z);
+
+                vertices.push_back(points[second].x);
+                vertices.push_back(points[second].y);
+                vertices.push_back(points[second].z);
+
+                vertices.push_back(points[first + 1].x);
+                vertices.push_back(points[first + 1].y);
+                vertices.push_back(points[first + 1].z);
+
+                // triangle 2
+                vertices.push_back(points[first + 1].x);
+                vertices.push_back(points[first + 1].y);
+                vertices.push_back(points[first + 1].z);
+
+                vertices.push_back(points[second].x);
+                vertices.push_back(points[second].y);
+                vertices.push_back(points[second].z);
+
+                vertices.push_back(points[second + 1].x);
+                vertices.push_back(points[second + 1].y);
+                vertices.push_back(points[second + 1].z);
+            }
+        }
+
         return vertices;
     }
 
 };
-
 
 // ================= Probability functions ================= //
 float radialProbability1s(float r) {
@@ -543,7 +612,7 @@ void sample1s() {   // change return type to void
     vec3 electronPos = engine.sphericalToCartesian(r, theta, phi);
     
     // Construct Particle in-place
-    if (electronPos.z > 0 || electronPos.y < 0) {
+    if (true) {
         particles.emplace_back(electron_r, vec4(0.0f, 1.0f, 1.0f, 1.0f), electronPos, "1s"); // cyan-ish color
     }
 }
@@ -555,7 +624,7 @@ void sample2s() {
     vec3 electronPos = engine.sphericalToCartesian(r, theta, phi);
 
     // Use a distinct color for visualization, e.g. yellow for 2s
-    if (electronPos.z > 0 || electronPos.y < 0) {
+    if (true) {
     particles.emplace_back(electron_r, vec4(0.0f, 1.0f, 1.0f, 1.0f), electronPos, "2s"); // cyan-ish color
     }
 }
@@ -677,13 +746,16 @@ int main () {
     auto lastSampleTime = std::chrono::steady_clock::now();
     const std::chrono::milliseconds sampleInterval(100); // 0.1s
 
+    
+    // 2p
+    float max2px = 0.0f;
+    float max2py = 0.0f;
+    float max2pz = 0.0f;
+
+
     float maxRad1s = 0.0f;
     float maxRad2s = 0.0f;
-    float maxRad2p1 = 0.0f;
-    float maxRad2p2 = 0.0f;
-    float maxRad2p3 = 0.0f;
-    float maxRad2p4 = 0.0f;
-    float maxRad2p5 = 0.0f;
+
 
     // ------------------ RENDERING LOOP ------------------
     while (!glfwWindowShouldClose(engine.window)) {
@@ -692,13 +764,15 @@ int main () {
         engine.run();
 
         // ---- DRAW GRID ----
-        grid.Draw(objectColorLoc);
+        //grid.Draw(objectColorLoc);
 
         // ---- SAMPLE NEW PARTICLES PERIODICALLY ----
         sample1s();
         sample1s();
         sample2s();
         sample2s();
+        sample2p_x();
+        sample2p_x();
         sample2p_y();
         sample2p_y();
 
@@ -719,36 +793,17 @@ int main () {
                 }
             }
             if (p.orbital == "2p_x") {
-                float x = p.position.x;
-                float r = sqrt(p.position.x * p.position.x + p.position.z * p.position.z);  // distance from y-axis
-
-                if (x < 100.0f) {
-                    if (r > maxRad2p1) {
-                        maxRad2p1 = r;
-                        //cout << "maxRad2p1: " << maxRad2p1 << "\n";
-                    }
-                } else if (x < 200.0f) {
-                    if (r > maxRad2p2) {
-                        maxRad2p2 = r;
-                        //cout << "maxRad2p2: " << maxRad2p2 << "\n";
-                    }
-                } else if (x < 300.0f) {
-                    if (r > maxRad2p3) {
-                        maxRad2p3 = r;
-                        //cout << "maxRad2p3: " << maxRad2p3 << "\n";
-                    }
-                } else if (x < 400.0f) {
-                    if (r > maxRad2p4) {
-                        maxRad2p4 = r;
-                        //cout << "maxRad2p4: " << maxRad2p4 << "\n";
-                    }
-                } else if (x < 500.0f) {
-                    if (r > maxRad2p5) {
-                        maxRad2p5 = r;
-                        //cout << "maxRad2p5: " << maxRad2p5 << "\n";
-                    }
+                if (p.position.x > max2px) {
+                    max2px = p.position.x;
+                }
+                if (p.position.y > max2py) {
+                    max2py = p.position.y;
+                }
+                if (p.position.z > max2pz) {
+                    max2pz = p.position.z;
                 }
             }
+        
         }
         
 
@@ -769,8 +824,9 @@ int main () {
         glDrawArrays(GL_TRIANGLES, 1, orbital2.vertices.size() / 3);
         glBindVertexArray(1);
 
-        Dumbbell dumb = Dumbbell(maxRad2p1, maxRad2p2, maxRad2p3, maxRad2p4, maxRad2p5, 'x');
+        Dumbbell dumb(max2px, max2py, max2pz, 'x');
         dumb.Draw(objectColorLoc, modelLoc);
+        //cout<< "max x rad: " << max2px << "   maxyrad:  "<< max2py << "maxzrad:" << max2pz<<endl;
         
 
         // particles.erase(particles.begin() + 1, particles.end());
