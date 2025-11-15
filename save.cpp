@@ -5,14 +5,13 @@
 #include <glm/gtc/type_ptr.hpp>
 #include <vector>
 #include <iostream>
+#include <fstream>
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
 #include <iomanip>
 #include <thread>
 #include <chrono>
-#include "../libs/QuickHull/QuickHull.hpp"
-#include <unordered_map>
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -23,11 +22,252 @@ const float c = 299792458.0f / 100000000.0f;    // speed of light in m/s
 const float eu = 2.71828182845904523536f; // Euler's number
 const float k = 8.9875517923e9f; // Coulomb's constant
 const float a0 = 52.9f; // Bohr radius in pm
-const float electron_r = 1.0f;
-const float fieldRes = 10.0f;
+const float electron_r = 2.0f;
+const float fieldRes = 25.0f;
+
+// sahders cuz imports suc
+const char* g_fullscreen_vert_src = R"(
+#version 330 core
+// The DrawFullscreenQuad helper uses layout(location=0) for pos and (location=1) for tex
+layout (location = 0) in vec2 aPos;
+layout (location = 1) in vec2 aTexCoord;
+out vec2 TexCoord;
+void main() {
+    gl_Position = vec4(aPos, 0.0, 1.0);
+    TexCoord = aTexCoord;
+}
+)";
 
 // ================= Engine ================= //
 struct Particle;
+static GLuint g_fullscreenVAO = 0;
+static void DrawFullscreenQuad() {
+    if (g_fullscreenVAO == 0) {
+        // Fullscreen triangle (positions + texcoords via vertex shader trick)
+        float verts[] = {
+            // pos    // tex
+            -1.0f, -1.0f,  0.0f, 0.0f,
+             3.0f, -1.0f,  2.0f, 0.0f,
+            -1.0f,  3.0f,  0.0f, 2.0f
+        };
+        GLuint vbo;
+        glGenVertexArrays(1, &g_fullscreenVAO);
+        glGenBuffers(1, &vbo);
+        glBindVertexArray(g_fullscreenVAO);
+        glBindBuffer(GL_ARRAY_BUFFER, vbo);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(verts), verts, GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)0);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)(2 * sizeof(float)));
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glBindVertexArray(0);
+        // keep vbo alive (GL frees with context close)
+    }
+    glBindVertexArray(g_fullscreenVAO);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+}
+// small file reader
+static std::string ReadFile(const char* path) {
+    std::ifstream in(path, std::ios::in | std::ios::binary);
+    if (!in) {
+        std::cerr << "Failed to open file: " << path << std::endl;
+        return {};
+    }
+    std::ostringstream contents;
+    contents << in.rdbuf();
+    in.close();
+    return contents.str();
+}
+static GLuint CompileShader(const char* src, GLenum type) {
+    GLuint s = glCreateShader(type);
+    glShaderSource(s, 1, &src, nullptr);
+    glCompileShader(s);
+    GLint ok;
+    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        GLint len; glGetShaderiv(s, GL_INFO_LOG_LENGTH, &len);
+        std::string log(len, '\0');
+        glGetShaderInfoLog(s, len, nullptr, &log[0]);
+        std::cerr << "Shader compile error:\n" << log << std::endl;
+    }
+    return s;
+}
+static GLuint LinkProgram(GLuint vert, GLuint frag) {
+    GLuint p = glCreateProgram();
+    glAttachShader(p, vert);
+    glAttachShader(p, frag);
+    glLinkProgram(p);
+    GLint ok;
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        GLint len; glGetProgramiv(p, GL_INFO_LOG_LENGTH, &len);
+        std::string log(len, '\0');
+        glGetProgramInfoLog(p, len, nullptr, &log[0]);
+        std::cerr << "Program link error:\n" << log << std::endl;
+    }
+    glDetachShader(p, vert);
+    glDetachShader(p, frag);
+    glDeleteShader(vert);
+    glDeleteShader(frag);
+    return p;
+}
+
+struct SplatRenderer {
+    GLuint vao = 0;
+    GLuint vbo = 0;
+    GLuint program = 0;
+    size_t capacity = 0;
+
+    // shader file names expected in working dir
+    const char* vertPath = "splat.vert";
+    const char* fragPath = "splat.frag";
+
+    void init(size_t maxParticles = 200000) {
+        capacity = maxParticles;
+        glGenVertexArrays(1, &vao);
+        glGenBuffers(1, &vbo);
+
+        glBindVertexArray(vao);
+        glBindBuffer(GL_ARRAY_BUFFER, vbo);
+        glBufferData(GL_ARRAY_BUFFER, capacity * 3 * sizeof(float), nullptr, GL_STREAM_DRAW);
+
+        // pos attribute (layout location 0 in splat.vert)
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
+
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glBindVertexArray(0);
+
+        // compile shaders
+        std::string vsrc = ReadFile(vertPath);
+        std::string fsrc = ReadFile(fragPath);
+        GLuint vs = CompileShader(vsrc.c_str(), GL_VERTEX_SHADER);
+        GLuint fs = CompileShader(fsrc.c_str(), GL_FRAGMENT_SHADER);
+        program = LinkProgram(vs, fs);
+    }
+
+    // upload particle positions each frame
+    // void updatePositions(vector<Particle>& atoms) {
+    //     vector<vec3> positions;
+    //     for (const auto& atom : atoms) {
+    //         positions.push_back(atom.position);
+    //     }
+    //     glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    //     // Orphan + buffer subdata for streaming
+    //     glBufferData(GL_ARRAY_BUFFER, capacity * 3 * sizeof(float), nullptr, GL_STREAM_DRAW);
+    //     glBufferSubData(GL_ARRAY_BUFFER, 0, positions.size() * sizeof(glm::vec3), positions.data());
+    //     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    // }
+    void render(std::vector<Particle>& atoms,
+                    const glm::mat4& view, const glm::mat4& proj,
+                    float pointScreenSize = 40.0f, float intensity = 1.0f, float sigma = 0.25f);
+};
+struct DensityField {
+    GLuint fbo = 0;
+    GLuint tex = 0;       // single-channel float texture (GL_R16F)
+    GLuint pingTex = 0;   // ping-pong for blur
+    GLuint pingFBO = 0;
+    int width = 0, height = 0;
+
+    // Shaders
+    GLuint splatProgram = 0;
+    GLuint blurProgram = 0;
+    GLuint compositeProgram = 0;
+
+    void init(int w, int h) {
+        width = w; height = h;
+        // create tex
+        glGenTextures(1, &tex);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, width, height, 0, GL_RED, GL_FLOAT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+        // ping
+        glGenTextures(1, &pingTex);
+        glBindTexture(GL_TEXTURE_2D, pingTex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, width, height, 0, GL_RED, GL_FLOAT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+        // FBOs
+        glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+        GLenum db = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        if (db != GL_FRAMEBUFFER_COMPLETE) { cerr << "density fbo incomplete\n"; }
+
+        glGenFramebuffers(1, &pingFBO);
+        glBindFramebuffer(GL_FRAMEBUFFER, pingFBO);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, pingTex, 0);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+        // compile shaders (see below)
+        splatProgram = CreateSplatProgram();
+        blurProgram  = CreateBlurProgram();
+        compositeProgram = CreateCompositeProgram();
+    }
+
+    void beginCapture() {
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glViewport(0,0, width, height);
+        glClearColor(0,0,0,0);
+        glClear(GL_COLOR_BUFFER_BIT);
+        // additive blending
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE);
+    }
+
+    void endCapture() {
+        glDisable(GL_BLEND);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+
+    // call to blur the tex into itself (ping/pong)
+    void blur(int iterations = 2) {
+        glUseProgram(blurProgram);
+        for (int i = 0; i < iterations; ++i) {
+            // horizontal pass -> pingFBO
+            glBindFramebuffer(GL_FRAMEBUFFER, pingFBO);
+            glViewport(0,0,width,height);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glUniform2f(glGetUniformLocation(blurProgram,"uDir"), 1.0f/width, 0.0f);
+            DrawFullscreenQuad(); // simple VAO that draws a full-screen triangle/quad
+            // vertical pass -> fbo
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, pingTex);
+            glUniform2f(glGetUniformLocation(blurProgram,"uDir"), 0.0f, 1.0f/height);
+            DrawFullscreenQuad();
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+
+    // composite to screen, mapping density -> color
+    void compositeToScreen(int screenW, int screenH) {
+        glUseProgram(compositeProgram);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glViewport(0,0,screenW,screenH);
+        DrawFullscreenQuad();
+    }
+
+    // utility placeholders you must implement:
+    GLuint CreateSplatProgram();
+    GLuint CreateBlurProgram();
+    GLuint CreateCompositeProgram();
+};
+
+SplatRenderer splat;
+DensityField density;
 
 struct Camera {
     // Center the camera orbit at (0, 0, 0) + init radius
@@ -105,6 +345,17 @@ struct Camera {
         update();
     };
 
+    vec3 front = normalize(target - position()); // Direction the camera is looking at
+    vec3 up = vec3(0.0f, 1.0f, 0.0f); // Up direction for the camera
+    float fov = 45.0f; // Field of view in degrees
+
+    mat4 GetViewMatrix() const {
+        return lookAt(position(), target, up);
+    }
+
+    mat4 GetProjectionMatrix(float aspect) const {
+        return perspective(glm::radians(fov), aspect, 0.1f, 1000.0f);
+    }
 };
 Camera camera;
 
@@ -127,6 +378,7 @@ struct Engine {
             cerr << "GLFW init failed\n";
             exit(EXIT_FAILURE);
         }
+
         // create window
         window = glfwCreateWindow(WIDTH, HEIGHT, "Quantum Simulation by kavan G", nullptr, nullptr);
         if (!window) {
@@ -141,7 +393,8 @@ struct Engine {
 
         // Enable alpha blending for transparent objects
         glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        //glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
 
         // init glew
         glewExperimental = GL_TRUE;
@@ -153,6 +406,10 @@ struct Engine {
             glfwTerminate();
             exit(EXIT_FAILURE);
         }
+
+        density.init(WIDTH/2, HEIGHT/2);
+        splat.init(200000); // capacity, tune as needed
+
         // Create shader program
         this->shaderProgram = CreateShaderProgram();
     }
@@ -162,7 +419,7 @@ struct Engine {
         glUseProgram(shaderProgram);
 
         mat4 view = lookAt(camera.position(), camera.target, vec3(0,1,0));
-        mat4 projection = perspective(radians(45.0f), float(WIDTH)/HEIGHT, 0.1f, 2000.0f);
+        mat4 projection = perspective(radians(45.0f), float(WIDTH)/HEIGHT, 0.1f, 10000.0f); // clipping distance
 
         glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "view"), 1, GL_FALSE, value_ptr(view));
         glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "projection"), 1, GL_FALSE, value_ptr(projection));
@@ -233,8 +490,19 @@ struct Engine {
         float z = r * sin(theta) * sin(phi);
         return vec3(x, y, z);
     };
+    void SwitchTo2DRendering () {
+        // --- SWITCH TO 2D ORTHO FOR DENSITY ---
+        glm::mat4 ortho = glm::ortho(0.0f, float(WIDTH), 0.0f, float(HEIGHT));
+        GLuint projLoc = glGetUniformLocation(shaderProgram, "projection");
+        glUniformMatrix4fv(projLoc, 1, GL_FALSE, glm::value_ptr(ortho));
+
+        glm::mat4 view2D = glm::mat4(1.0f);
+        GLuint viewLoc = glGetUniformLocation(shaderProgram, "view");
+        glUniformMatrix4fv(viewLoc, 1, GL_FALSE, glm::value_ptr(view2D));
+    }
 };
 Engine engine;
+
 void setupCameraCallbacks(GLFWwindow* window) {
     glfwSetWindowUserPointer(window, &camera);
 
@@ -253,6 +521,8 @@ void setupCameraCallbacks(GLFWwindow* window) {
         cam->processScroll(xoffset, yoffset);
     });
 }
+
+
 // ================= Objects ================= //
 struct Grid {
     GLuint gridVAO, gridVBO;
@@ -285,6 +555,10 @@ struct Grid {
         float step = size / divisions;
         float halfSize = size / 2.0f;
 
+        // amount to extend the central X-axis line (in same units as size)
+        float extra = step * 3.0f; // adjust this factor to make the line stick out more/less
+        int midZ = divisions / 2;
+
         // x axis
         for (int yStep = 3; yStep <= 3; ++yStep) {
             float y = 0;
@@ -293,6 +567,17 @@ struct Grid {
                 for (int xStep = 0; xStep < divisions; ++xStep) {
                     float xStart = -halfSize + xStep * step;
                     float xEnd = xStart + step;
+
+                    // If this is the central line (middle z), extend the very first and last segment
+                    if (zStep == midZ) {
+                        if (xStep == 0) {
+                            xStart -= extra; // extend left end
+                        }
+                        if (xStep == divisions - 1) {
+                            xEnd += extra;   // extend right end
+                        }
+                    }
+
                     vertices.push_back(xStart); vertices.push_back(y); vertices.push_back(z);
                     vertices.push_back(xEnd);   vertices.push_back(y); vertices.push_back(z);
                 }
@@ -324,8 +609,9 @@ struct Particle {
     vec4 color; // RGB values between 0 and 1
     vec3 position; // in picometers
     vector<float> vertices = DrawSphere();
+    string orbital = "";
 
-    Particle(float r, vec4 col, vec3 pos) : radius(r), color(col), position(pos) {
+    Particle(float r, vec4 col, vec3 pos, string orbit = "") : radius(r), color(col), position(pos), orbital(orbit) {
         engine.CreateVBOVAO(VAO, VBO, vertices.data(), vertices.size());
     }
     void Draw (GLint objectColorLoc, GLint modelLoc) {
@@ -370,54 +656,205 @@ vector<Particle> particles{
     Particle(8.7f, vec4(1.0f, 0.0f, 0.0f, 1.0f), vec3(0.0f, 0.0f, 0.0f)), // nucleus
 };
 
-// --- ADD: simple Cube type for red cubes ---
-struct Cube {
-    GLuint VAO = 0u, VBO = 0u;
+// draw into current FBO (assumes correct viewport already set)
+void SplatRenderer::render(vector<Particle>& atoms, const mat4& view, const mat4& proj, float pointScreenSize, float intensity, float sigma) {
+    // This is the implementation you provided:
+    vector<vec3> positions;
+    for (const auto& atom : atoms) {
+        positions.push_back(atom.position);
+    }
+    if (positions.empty()) return;
+    glUseProgram(program);
+    GLint loc;
+
+    loc = glGetUniformLocation(program, "view");
+    if (loc != -1) glUniformMatrix4fv(loc, 1, GL_FALSE, &view[0][0]);
+    loc = glGetUniformLocation(program, "projection");
+    if (loc != -1) glUniformMatrix4fv(loc, 1, GL_FALSE, &proj[0][0]);
+    loc = glGetUniformLocation(program, "pointScreenSize");
+    if (loc != -1) glUniform1f(loc, pointScreenSize);
+    loc = glGetUniformLocation(program, "intensity");
+    if (loc != -1) glUniform1f(loc, intensity);
+    loc = glGetUniformLocation(program, "sigma");
+    if (loc != -1) glUniform1f(loc, sigma);
+
+    // update VBO and draw
+    // updatePositions(atoms);
+    glBindVertexArray(vao);
+    glEnable(GL_PROGRAM_POINT_SIZE);
+    glDrawArrays(GL_POINTS, 0, (GLsizei)positions.size());
+    glBindVertexArray(0);
+    glUseProgram(0);
+}
+GLuint DensityField::CreateSplatProgram() {
+    // Links splat.vert and splat.frag
+    std::string vsrc = ReadFile("splat.vert");
+    std::string fsrc = ReadFile("splat.frag");
+    GLuint vs = CompileShader(vsrc.c_str(), GL_VERTEX_SHADER);
+    GLuint fs = CompileShader(fsrc.c_str(), GL_FRAGMENT_SHADER);
+    return LinkProgram(vs, fs);
+}
+
+GLuint DensityField::CreateBlurProgram() {
+    // Links the generic fullscreen vertex shader and blur.frag
+    std::string fsrc = ReadFile("blur.frag");
+    GLuint vs = CompileShader(g_fullscreen_vert_src, GL_VERTEX_SHADER);
+    GLuint fs = CompileShader(fsrc.c_str(), GL_FRAGMENT_SHADER);
+    return LinkProgram(vs, fs);
+}
+
+GLuint DensityField::CreateCompositeProgram() {
+    // Links the generic fullscreen vertex shader and composite.frag
+    std::string fsrc = ReadFile("composite.frag");
+    GLuint vs = CompileShader(g_fullscreen_vert_src, GL_VERTEX_SHADER);
+    GLuint fs = CompileShader(fsrc.c_str(), GL_FRAGMENT_SHADER);
+    return LinkProgram(vs, fs);
+}
+
+struct Dumbbell {
+    GLuint VAO, VBO;
     vec3 position;
     vec4 color;
     vector<float> vertices;
-    float size = 20.0f;        // store size so we can compute bounds
-    int particleCount = 0;     // current cached count
+    char axis;
+    float max2px;
+    float max2py;
+    float max2pz;
 
-    Cube(vec3 pos, vec4 col, float size_ = 20.0f) : position(pos), color(col), size(size_) {
-        float hs = size * 0.5f;
-        // 12 triangles (36 vertices) for a cube centered at origin
-        vertices = {
-            -hs,-hs,-hs,  hs,-hs,-hs,  hs, hs,-hs,
-             hs, hs,-hs, -hs, hs,-hs, -hs,-hs,-hs,
-
-            -hs,-hs, hs,  hs,-hs, hs,  hs, hs, hs,
-             hs, hs, hs, -hs, hs, hs, -hs,-hs, hs,
-
-            -hs, hs,-hs, -hs, hs, hs, -hs,-hs, hs,
-            -hs,-hs, hs, -hs,-hs,-hs, -hs, hs,-hs,
-
-             hs, hs,-hs,  hs, hs, hs,  hs,-hs, hs,
-             hs,-hs, hs,  hs,-hs,-hs,  hs, hs,-hs,
-
-            -hs,-hs,-hs, -hs,-hs, hs,  hs,-hs, hs,
-             hs,-hs, hs,  hs,-hs,-hs, -hs,-hs,-hs,
-
-            -hs, hs,-hs,  hs, hs,-hs,  hs, hs, hs,
-             hs, hs, hs, -hs, hs, hs, -hs, hs,-hs
-        };
+    // New constructor signature
+    Dumbbell(float max2px, float max2py, float max2pz, char axis) : axis(axis), max2px(max2px), max2py(max2py), max2pz(max2pz)
+    {
+        vertices = DrawDumbell(); // No more arguments needed for DrawDumbell
         engine.CreateVBOVAO(VAO, VBO, vertices.data(), vertices.size());
-    }
 
+        position = vec3(0.0f);
+        color = vec4(1.0f, 0.5f, 1.0f, 0.1f);
+    }
+    
     void Draw(GLint objectColorLoc, GLint modelLoc) {
         glUniform4f(objectColorLoc, color.r, color.g, color.b, color.a);
         glm::mat4 model = glm::mat4(1.0f);
         model = glm::translate(model, position);
         glUniformMatrix4fv(modelLoc, 1, GL_FALSE, glm::value_ptr(model));
         glBindVertexArray(VAO);
-        glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(vertices.size() / 3));
+        glLineWidth(2.0f); // optional: make lines thicker
+        glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(vertices.size() / 3)); // draw the stored line segments
         glBindVertexArray(0);
     }
+    
+    vector<float> DrawDumbell() {
+        vector<float> vertices;
+        int sectorCount = 36;
+        int stackCount = 18;
+
+        float rx = max2px / 2.0f; // radius x
+        float ry = max2py;        // radius y
+        float rz = max2pz;        // radius z
+        float centerX = rx;       // right sphere
+        float centerXMirror = -rx; // left sphere
+
+        // store points for one sphere
+        vector<vec3> points((stackCount + 1) * (sectorCount + 1));
+
+        // build first sphere
+        // vertices.push_back(rx);
+        // vertices.push_back(0.0);
+        // vertices.push_back(0.0);
+        // vertices.push_back(-rx);
+        // vertices.push_back(0.0);
+        // vertices.push_back(0.0);
+        for (int i = 0; i <= stackCount; ++i) {
+            float stackAngle = M_PI / 2 - i * (M_PI / stackCount);
+            float xy = cosf(stackAngle);
+            float y = ry * sinf(stackAngle);
+
+            for (int j = 0; j <= sectorCount; ++j) {
+                float sectorAngle = j * (2 * M_PI / sectorCount);
+                float x = rx * xy * cosf(sectorAngle) + centerX;
+                float z = rz * xy * sinf(sectorAngle);
+                points[i * (sectorCount + 1) + j] = vec3(x, y, z);
+            }
+        }
+
+        // build triangles for right sphere
+        for (int i = 0; i < stackCount; ++i) {
+            for (int j = 0; j < sectorCount; ++j) {
+                int first = i * (sectorCount + 1) + j;
+                int second = first + sectorCount + 1;
+
+                // triangle 1
+                vertices.push_back(points[first].x);
+                vertices.push_back(points[first].y);
+                vertices.push_back(points[first].z);
+
+                vertices.push_back(points[second].x);
+                vertices.push_back(points[second].y);
+                vertices.push_back(points[second].z);
+
+                vertices.push_back(points[first + 1].x);
+                vertices.push_back(points[first + 1].y);
+                vertices.push_back(points[first + 1].z);
+
+                // triangle 2
+                vertices.push_back(points[first + 1].x);
+                vertices.push_back(points[first + 1].y);
+                vertices.push_back(points[first + 1].z);
+
+                vertices.push_back(points[second].x);
+                vertices.push_back(points[second].y);
+                vertices.push_back(points[second].z);
+
+                vertices.push_back(points[second + 1].x);
+                vertices.push_back(points[second + 1].y);
+                vertices.push_back(points[second + 1].z);
+            }
+        }
+
+        // now build mirrored sphere by flipping X
+        for (int i = 0; i < points.size(); ++i) {
+            vec3 p = points[i];
+            p.x = -p.x; // mirror along x-axis
+            points[i] = p;
+        }
+
+        // build triangles for mirrored sphere
+        for (int i = 0; i < stackCount; ++i) {
+            for (int j = 0; j < sectorCount; ++j) {
+                int first = i * (sectorCount + 1) + j;
+                int second = first + sectorCount + 1;
+
+                // triangle 1
+                vertices.push_back(points[first].x);
+                vertices.push_back(points[first].y);
+                vertices.push_back(points[first].z);
+
+                vertices.push_back(points[second].x);
+                vertices.push_back(points[second].y);
+                vertices.push_back(points[second].z);
+
+                vertices.push_back(points[first + 1].x);
+                vertices.push_back(points[first + 1].y);
+                vertices.push_back(points[first + 1].z);
+
+                // triangle 2
+                vertices.push_back(points[first + 1].x);
+                vertices.push_back(points[first + 1].y);
+                vertices.push_back(points[first + 1].z);
+
+                vertices.push_back(points[second].x);
+                vertices.push_back(points[second].y);
+                vertices.push_back(points[second].z);
+
+                vertices.push_back(points[second + 1].x);
+                vertices.push_back(points[second + 1].y);
+                vertices.push_back(points[second + 1].z);
+            }
+        }
+
+        return vertices;
+    }
+
 };
-
-// ADD global cubes container
-vector<Cube> cubes;
-
 
 // ================= Probability functions ================= //
 float radialProbability1s(float r) {
@@ -487,8 +924,8 @@ void sample1s() {   // change return type to void
     vec3 electronPos = engine.sphericalToCartesian(r, theta, phi);
     
     // Construct Particle in-place
-    if (electronPos.z > 0 || electronPos.y < 0) {
-    particles.emplace_back(electron_r, vec4(0.0f, 1.0f, 1.0f, 1.0f), electronPos); // cyan-ish color
+    if (true) {
+        particles.emplace_back(electron_r, vec4(0.0f, 1.0f, 1.0f, 1.0f), electronPos, "1s"); // cyan-ish color
     }
 }
 void sample2s() {
@@ -499,8 +936,8 @@ void sample2s() {
     vec3 electronPos = engine.sphericalToCartesian(r, theta, phi);
 
     // Use a distinct color for visualization, e.g. yellow for 2s
-    if (electronPos.z > 0 || electronPos.y < 0) {
-    particles.emplace_back(electron_r, vec4(0.0f, 1.0f, 1.0f, 1.0f), electronPos); // cyan-ish color
+    if (true) {
+    particles.emplace_back(electron_r, vec4(0.0f, 1.0f, 1.0f, 1.0f), electronPos, "2s"); // cyan-ish color
     }
 }
 void sample2p_x() {
@@ -525,8 +962,8 @@ void sample2p_x() {
     vec3 electronPos = engine.sphericalToCartesian(r, theta, phi);
 
     // Keep one lobe for visualization
-    if (electronPos.z > 0 || electronPos.y < 0) {
-        particles.emplace_back(electron_r, vec4(1.0f, 0.0f, 0.0f, 1.0f), electronPos); // red for 2p_x
+    if (true) {
+        particles.emplace_back(electron_r, vec4(1.0f, 0.0f, 0.0f, 1.0f), electronPos, "2p_x"); // red for 2p_x
     }
 }
 void sample2p_y() {
@@ -552,7 +989,7 @@ void sample2p_y() {
 
     // Keep one lobe for visualization
     if (true) {
-        particles.emplace_back(electron_r, vec4(1.0f, 0.0f, 1.0f, 1.0f), electronPos); // red for 2p_y (keeps existing color)
+        particles.emplace_back(electron_r, vec4(1.0f, 0.0f, 1.0f, 1.0f), electronPos, "2p_y"); // red for 2p_y (keeps existing color)
     }
 }
 void sample2p_z() {
@@ -572,7 +1009,7 @@ void sample2p_z() {
     vec3 electronPos = engine.sphericalToCartesian(r, theta, phi);
 
     // Keep one lobe for visualization
-    particles.emplace_back(electron_r, vec4(0.0f, 1.0f, 1.0f, 1.0f), electronPos); // red for 2p_z
+    particles.emplace_back(electron_r, vec4(0.0f, 1.0f, 1.0f, 1.0f), electronPos, "2p_z"); // red for 2p_z
 }
 
 void sample3p_z() {
@@ -592,7 +1029,7 @@ void sample3p_z() {
     vec3 electronPos = engine.sphericalToCartesian(r, theta, phi);
 
     // visualize (different color for 3p_z)
-    particles.emplace_back(electron_r, vec4(0.0f, 1.0f, 1.0f, 1.0f), electronPos); // cyan-ish for 3p_z
+    particles.emplace_back(electron_r, vec4(1.0f, 0.0f, 0.0f, 1.0f), electronPos, "3p_z"); // cyan-ish for 3p_z
 }
 // ================= Main ================= //
 int main () {
@@ -603,100 +1040,137 @@ int main () {
 
     // ---- GENERATE PARTICLES ---- //
     for (int i = 0; i < 2000; ++i) {
-        //sample1s();
-        //sample2s();
-        //sample2p_x();
-        //sample2p_y();
-        //sample2p_z();
+        sample1s();
+        sample2s();
+        sample2p_x();
+        sample2p_y();
+        sample2p_z();
         sample3p_z();
-    }
-
-    for(float x = -500; x < 500; x+=fieldRes){
-        for(float y = -500; y < 500; y+=fieldRes){
-            for(float z = -500; z < 500; z+=fieldRes){
-                // create a small red cube at each grid point
-                cubes.emplace_back(vec3(x, y, z), vec4(1.0f, 0.0f, 0.0f, 0.05f), fieldRes);
-                Cube &c = cubes[cubes.size() - 1];
-                int count = 0;
-                float half = c.size * 0.5f;
-                float minX = c.position.x - half, maxX = c.position.x + half;
-                float minY = c.position.y - half, maxY = c.position.y + half;
-                float minZ = c.position.z - half, maxZ = c.position.z + half;
-
-                std::unordered_map<uint32_t, int> colorCounts;
-                for (const auto &p : particles) {
-                    const vec3 &pos = p.position;
-                    if (pos.x >= minX && pos.x < maxX &&
-                        pos.y >= minY && pos.y < maxY &&
-                        pos.z >= minZ && pos.z < maxZ) {
-                        int r = int(p.color.r * 255.0f + 0.5f); r = std::max(0, std::min(255, r));
-                        int g = int(p.color.g * 255.0f + 0.5f); g = std::max(0, std::min(255, g));
-                        int b = int(p.color.b * 255.0f + 0.5f); b = std::max(0, std::min(255, b));
-                        int a = int(p.color.a * 255.0f + 0.5f); a = std::max(0, std::min(255, a));
-                        uint32_t key = (uint32_t(r) << 24) | (uint32_t(g) << 16) | (uint32_t(b) << 8) | uint32_t(a);
-                        colorCounts[key] += 1;
-                        ++count;
-                    }
-                }
-                c.particleCount = count;
-
-                // choose majority color (if any)
-                if (count > 0) {
-                    uint32_t bestKey = 0;
-                    int bestCount = 0;
-                    for (auto &kv : colorCounts) {
-                        if (kv.second > bestCount) {
-                            bestCount = kv.second;
-                            bestKey = kv.first;
-                        }
-                    }
-                    // unpack bytes back into normalized vec4
-                    int br = (bestKey >> 24) & 0xFF;
-                    int bg = (bestKey >> 16) & 0xFF;
-                    int bb = (bestKey >> 8) & 0xFF;
-                    int ba = (bestKey) & 0xFF;
-                    c.color = vec4(br / 255.0f, bg / 255.0f, bb / 255.0f, ba / 255.0f);
-
-                    // optionally scale alpha by density (keeps majority RGB)
-                    // float alphaFromCount = std::min(1.0f, count / 500.0f);
-                    // c.color.a = std::max(c.color.a, alphaFromCount);
-                } else {
-                    // empty cube: keep default low-alpha red
-                    c.color = vec4(1.0f, 0.0f, 0.0f, 0.05f);
-                }
-                
-                c.color.a = (count / 500.0f);
-            }
-        }
+        sample1s();
+        sample1s();
+        sample2s();
+        sample2s();
+        sample2p_x();
+        sample2p_x();
     }
 
     // -------- MAIN LOOP -------- //
     auto lastSampleTime = std::chrono::steady_clock::now();
     const std::chrono::milliseconds sampleInterval(100); // 0.1s
 
+    
+    // 2p
+    float max2px = 0.0f;
+    float max2py = 0.0f;
+    float max2pz = 0.0f;
+
+
+    float maxRad1s = 0.0f;
+    float maxRad2s = 0.0f;
+
+
+    // ------------------ RENDERING LOOP ------------------
     while (!glfwWindowShouldClose(engine.window)) {
+        // maxRad1s = 0.0f;
+        // maxRad2s = 0.0f;
         engine.run();
 
         // ---- DRAW GRID ----
-        grid.Draw(objectColorLoc);
+        //grid.Draw(objectColorLoc);
 
-        // ---- DRAW PARTICLES ----
+        // ---- SAMPLE NEW PARTICLES PERIODICALLY ----
+        // sample1s();
+        // sample1s();
+        // sample2s();
+        // sample2s();
+        // sample2p_x();
+        // sample2p_x();
+        // sample2p_y();
+        // sample2p_y();
+
+        // ------------------ DRAW PARTICLES ------------------
         for (auto& p : particles) {
             p.Draw(objectColorLoc, modelLoc);
             glDrawArrays(GL_TRIANGLES, 0, p.vertices.size() / 3);
+            if (p.orbital == "1s") {
+                float r = length(p.position);
+                if (r > maxRad1s) {
+                    maxRad1s = r;
+                }
+            }
+            if (p.orbital == "2s") {
+                float r = length(p.position);
+                if (r > maxRad2s) {
+                    maxRad2s = r;
+                }
+            }
+            if (p.orbital == "2p_x") {
+                if (p.position.x > max2px) {
+                    max2px = p.position.x;
+                }
+                if (p.position.y > max2py) {
+                    max2py = p.position.y;
+                }
+                if (p.position.z > max2pz) {
+                    max2pz = p.position.z;
+                }
+            }
+        
         }
+        
+        // 1) prepare camera matrices used by splat renderer
+glm::mat4 view = camera.GetViewMatrix();
+glm::mat4 proj = camera.GetProjectionMatrix(float(engine.WIDTH) / float(engine.HEIGHT));
 
-        // ---- DRAW RED CUBES ----
-        // draw transparent cubes back-to-front (simple approach: disable depth writes)
+// 2) capture splats into density buffer
+density.beginCapture();
+// render particle splats into the density FBO
+splat.render(particles, view, proj, /*pointScreenSize*/ 48.0f, /*intensity*/ 1.0f, /*sigma*/ 0.3f);
+density.endCapture();
+
+// 3) blur the density (separable)
+density.blur(2); // iterations (2 is a good start)
+
+// 4) draw your 3D scene normally to default framebuffer
+glBindFramebuffer(GL_FRAMEBUFFER, 0);
+glViewport(0, 0, engine.WIDTH, engine.HEIGHT);
+// ... render atoms, nucleus, other scene geometry here ...
+
+// 5) composite the density texture over the scene
+glEnable(GL_BLEND);
+glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); // or additive if you prefer
+density.compositeToScreen(engine.WIDTH, engine.HEIGHT);
+glDisable(GL_BLEND);
+
+// swap buffers as usual
+
+
+
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glDepthMask(GL_FALSE); // don't write to depth buffer so blending works
-        for (auto& c : cubes) {
-            c.Draw(objectColorLoc, modelLoc);
-        }
+        glDepthMask(GL_FALSE); // disable depth writes for transparency
+
+        
+        // ------------------ DRAW ORBITALS ------------------
+        // Particle orbital = Particle(maxRad1s, vec4(1.0f, 1.0f, 0.0f, 0.1f), vec3(0.0f, 0.0f, 0.0f));
+        // orbital.Draw(objectColorLoc, modelLoc);
+        // glDrawArrays(GL_TRIANGLES, 0, orbital.vertices.size() / 3);
+        // glBindVertexArray(0);
+
+        // Particle orbital2 = Particle(maxRad2s, vec4(0.0f, 1.0f, 1.0f, 0.1f), vec3(0.0f, 0.0f, 0.0f));
+        // orbital2.Draw(objectColorLoc, modelLoc);
+        // glDrawArrays(GL_TRIANGLES, 1, orbital2.vertices.size() / 3);
+        // glBindVertexArray(1);
+
+        // Dumbbell dumb(max2px, max2py, max2pz, 'x');
+        // dumb.Draw(objectColorLoc, modelLoc);
+        //cout<< "max x rad: " << max2px << "   maxyrad:  "<< max2py << "maxzrad:" << max2pz<<endl;
+        
+
+        // particles.erase(particles.begin() + 1, particles.end());
+
         glDepthMask(GL_TRUE);
         glDisable(GL_BLEND);
-
         glfwSwapBuffers(engine.window);
         glfwPollEvents();
     }
@@ -706,10 +1180,8 @@ int main () {
         glDeleteVertexArrays(1, &p.VAO);
         glDeleteBuffers(1, &p.VBO);
     }
-    for (auto& c : cubes) {
-        glDeleteVertexArrays(1, &c.VAO);
-        glDeleteBuffers(1, &c.VBO);
-    }
+
+    
     glfwDestroyWindow(engine.window);
     glfwTerminate();
     return 0;
