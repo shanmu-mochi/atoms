@@ -14,283 +14,212 @@
 using namespace glm;
 using namespace std;
 
+// --- variables --- 
+float orbitDistance = 200.0f;
 
-float c = 299792458.0f;
-float h = 6.626e-34f;   // Planck constant
-float orbitalRad = 25.0f;
-float e = 2.71828182845904523536f;
-
-
-// ================= Engine ================= //
+// --- engine ---
+vec2 mouseWorld(0.0f);
 struct Engine {
-   GLFWwindow* window;
-   int WIDTH = 800;
-   int HEIGHT = 600;
 
-   Engine () {
+    GLFWwindow* window;
+    int WIDTH = 800, HEIGHT = 600;
 
-       // --- init GLFW ---
-       if(!glfwInit()) {
-           cerr << "failed to init glfw, PANIC!";
-           exit(EXIT_FAILURE);
-       };
+    Engine () {
+        // --- Init GLFW ---
+        if (!glfwInit()) {
+            cerr << "failed to init glfw, LOL";
+            exit(EXIT_FAILURE);
+        }
 
-       // --- create window ---
-       window = glfwCreateWindow(WIDTH, HEIGHT, "Atom Sim", nullptr, nullptr);
-       if(!window) {
-           cerr << "failed to create window, PANIC!";
-           glfwTerminate();
-           exit(EXIT_FAILURE);
-       }
-       glfwMakeContextCurrent(window);
-       int fbWidth, fbHeight;
-       glfwGetFramebufferSize(window, &fbWidth, &fbHeight);
-       glViewport(0, 0, fbWidth, fbHeight);
+        // --- Create Window ---
+        window = glfwCreateWindow(WIDTH, HEIGHT, "2D atom sim by kavan", nullptr, nullptr);
+        if (!window) {
+            cerr << "failed to create window, LOLOLOL";
+            glfwTerminate();
+            exit(EXIT_FAILURE);
+        }
 
+        glfwMakeContextCurrent(window);
+        int fbWidth, fbHeight;
+        glfwGetFramebufferSize(window, &fbWidth, &fbHeight);
+        glViewport(0, 0, fbWidth, fbHeight);
+    }
+    void run() {
+        glClear(GL_COLOR_BUFFER_BIT);
+        glMatrixMode(GL_PROJECTION);
+        glLoadIdentity();
 
-   };
-   void run() {
-       glClear(GL_COLOR_BUFFER_BIT);
-       glMatrixMode(GL_PROJECTION);
-       glLoadIdentity();
+        // set origin to centre
+        double halfWidth = WIDTH / 2.0f, halfHeight = HEIGHT / 2.0f;
+        glOrtho(-halfWidth, halfWidth, -halfHeight, halfHeight, -1.0, 1.0);
 
-
-       // Set origin (0,0) to center
-       double halfWidth  = WIDTH / 2.0;
-       double halfHeight = HEIGHT / 2.0;
-
-
-       glOrtho(-halfWidth, halfWidth, -halfHeight, halfHeight, -1.0, 1.0);
-
-
-       glMatrixMode(GL_MODELVIEW);
-       glLoadIdentity();
-   }
-  
-   // ----- Drawing Functions -----
-   void drawCircle(float x, float y, float r, int segments = 100) {
-       glLineWidth(0.4f);
-       glColor3f(0.4f, 0.4f, 0.4f);
-       glBegin(GL_LINE_LOOP);
-       for (int i = 0; i < segments+1; i++) {
-           float angle = 2.0f * M_PI * i / segments;
-           float dx = r * cosf(angle);
-           float dy = r * sinf(angle);
-           glVertex2f(x + dx, y + dy);
-       }
-       glEnd();
-   }
-   void drawFilledCircle(float x, float y, float r, int segments = 50) {
-       glBegin(GL_TRIANGLE_FAN);
-       glVertex2f(x, y); // center
-       for (int i = 0; i <= segments; i++) {
-           float angle = 2.0f * M_PI * i / segments;
-           float dx = r * cosf(angle);
-           float dy = r * sinf(angle);
-           glVertex2f(x + dx, y + dy);
-       }
-       glEnd();
-   }
-   float timeDT(float* lastTime) {
-       float currentTime = glfwGetTime();
-       float dt = currentTime - *lastTime;
-       *lastTime = currentTime;
-       return dt;
-   }
+        glMatrixMode(GL_MODELVIEW);
+        glLoadIdentity();
+    }
 
 
 };
 Engine engine;
 
-float random(float min, float max, float step) {
-   int numSteps = static_cast<int>((max - min) / step + 0.5f);
-   int r = std::rand() % (numSteps + 1); // random step index
-   return min + r * step;
-}
-// ================= Particles ================= //
 
+// --- particles ---
+struct Particle {
+    vec2 pos;
+    int charge;
+    float angle = M_PI;
+    float energy = -13.6f;
+    int n = 1;
+    float excitedTimer = 0.0f;
+    Particle(vec2 pos, int charge) : pos(pos), charge(charge) {}
 
-struct WavePoint { vec2 localPos; vec2 dir;  };
-struct Wave {
-   float energy;
-   float sigma = 40.0f, k = 0.4f, phase = 0.0f, a = 10.0f, angleR;
-   vector<WavePoint> points;
+    void draw (vec2 centre, int segments = 50) {
 
+        // --- draw outline ---
+        if (charge == -1) {
+            segments = 5000;
+            glLineWidth(0.4f);
+            glBegin(GL_LINE_LOOP);
+            glColor3f(0.4f, 0.4f, 0.4f);
 
-   vec2 pos, dir;
+            for (int i = 0; i <= segments; i++) {
+                float r = orbitDistance * n;
+                float x = cos(2*M_PI*i/segments) * r;
+                float y = sin(2*M_PI*i/segments) * r;
+                glVertex2f(x + centre.x, y + centre.y);
+            }
+            glEnd();
+        }
 
-
-   Wave(float e, vec2 pos, vec2 dir) : energy(e), pos(pos), dir(dir) {
-       dir = normalize(dir);
-       for (float x = -sigma; x <= sigma; x += 0.1f) {
-           points.push_back({ pos + x*dir, dir * 200.0f});
-       }
-       angleR = atan2(dir.y, dir.x);
-   }
-  
-   void Draw() {
-    
-        if (energy == 4.2f) glColor3f(1.0f, 1.0f, 0.0f);
-        else glColor3f(0.0f, 1.0f, 1.0f);
-        glBegin(GL_LINE_STRIP);
-        for (WavePoint& p : points) {
-            // Perpendicular vector for sine displacement
-            vec2 perp(-p.dir.y, p.dir.x);
-            perp = normalize(perp);
-
-
-        // Use global phase, not x, for sine
-        float y_disp = a * sin(k * length(p.localPos) - phase);
-
-
-            vec2 drawPos = p.localPos + perp * y_disp;
-            glVertex2f(drawPos.x, drawPos.y);
+        // --- draw particles ---
+        float r;
+        if (charge == -1)       { r = 10; glColor3f(0.0f, 1.0f, 1.0f); } 
+        else if (charge == 1)   { r = 50; glColor3f(1.0f, 0.0f, 0.0f); } 
+        else                    { r = 10; glColor3f(0.5f, 0.5f, 0.5f); }
+        
+        glBegin(GL_TRIANGLE_FAN);
+        glVertex2f(pos.x, pos.y);
+        for (int i = 0; i <= segments; i++) {
+            float angle = 2.0f * M_PI * i/segments;
+            float x = cos(angle) * r;
+            float y = sin(angle) * r;  
+            glVertex2f(x + pos.x, y + pos.y);
         }
         glEnd();
+
     }
-   void update(float dt) {
-       phase += 30.0f * dt; // continuous phase
+    void update (vec2 c) {
+        
+        // --- set radius with oscillation ---
+        float baseOrbit = orbitDistance;
+        float r = baseOrbit * n;
 
-
-       for (WavePoint& p : points) {
-           // move along velocity
-           p.localPos += p.dir * dt;
-
-
-           // bounce off walls
-           if (p.localPos.x < -400) { p.localPos.x = -400; p.dir.x *= -1; }
-           if (p.localPos.x > 400)  { p.localPos.x = 400;  p.dir.x *= -1; }
-           if (p.localPos.y < -300) { p.localPos.y = -300; p.dir.y *= -1; }
-           if (p.localPos.y > 300)  { p.localPos.y = 300;  p.dir.y *= -1; }
-       }
-   }
+        angle += 0.05;
+        
+        // --- update pos with new angle and radius ---
+        pos = vec2( cos(angle) * r + c.x, 
+                    sin(angle) * r + c.y
+                );
+    }
 };
 
+// --- atom struct ---
+struct Atom {
+    vec2 pos;
+    vec2 v = vec2(0.0f);
+    vector<Particle> particles = { };
+    Atom(vec2 p) : pos(p) {
+        particles.emplace_back(pos, 1);                                 // proton
+        particles.emplace_back(vec2(pos.x - orbitDistance, pos.y), -1); // electron
+    }
+};
+vector<Atom> atoms {
+    Atom(vec2(0.0f, 0.0f))
+};
 
-struct Particle {
-   int x, y, charge;
-   float theta;
+void key_callback(GLFWwindow* window, int key, int scancode, int action, int mods)
+{
+    if (action == GLFW_PRESS || action == GLFW_REPEAT)
+    {
+        if (key == GLFW_KEY_W)
+        {
+            for (Atom &a : atoms) {
+                for (Particle &p : a.particles) {
+                    p.energy += 0.01f;
+                    p.angle = 0;
+                    cout << "Particle energy: " << p.energy << endl;
+                }
+            }
+        }
+        else if (key == GLFW_KEY_S)
+        {
+            for (Atom &a : atoms) {
+                for (Particle &p : a.particles) {
+                    p.energy -= 0.01f;
+                    cout << "Particle energy: " << p.energy << endl;
+                }
+            }
+        }
+        if (key == GLFW_KEY_E)
+        {
+            for (Atom &a : atoms) {
+                for (Particle &p : a.particles) {
+                    p.energy += 0.1f;
+                    cout << "Particle energy: " << p.energy << endl;
+                }
+            }
+        }
+        else if (key == GLFW_KEY_D)
+        {
+            for (Atom &a : atoms) {
+                for (Particle &p : a.particles) {
+                    p.energy -= 0.1f;
+                    cout << "Particle energy: " << p.energy << endl;
+                }
+            }
+        }
+        if (key == GLFW_KEY_R)
+        {
+            for (Atom &a : atoms) {
+                for (Particle &p : a.particles) {
+                    p.energy += 1.0f;
+                    cout << "Particle energy: " << p.energy << endl;
+                }
+            }
+        }
+        else if (key == GLFW_KEY_F)
+        {
+            for (Atom &a : atoms) {
+                for (Particle &p : a.particles) {
+                    p.energy -= 1.0f;
+                    cout << "Particle energy: " << p.energy << endl;
+                }
+            }
+        }
+    }
+}
 
-   int n = 1;                      // quantum level
-   int targetN = 1;                // excited state target
-   bool excited = false;
-   float exciteTimer = 0.0f;       // time spent excited
-   float exciteLifetime = 0.0f;    // random lifetime
+// --- main ---
+int main () {
 
-   Particle (int x, int y, int c) : x(x), y(y), charge(c) { theta = atan2f(y, x); }
+    glfwSetKeyCallback(engine.window, key_callback);
 
-   void Draw() {
-       glColor4f(1.0f, 1.0f, 1.0f, 0.35f);
-       engine.drawCircle(0.0f, 0.0f, length(vec2((float) x, (float) y)), 100);
+    while (!glfwWindowShouldClose(engine.window)) {
+        engine.run();
 
-       if (charge == 1){
-           glColor3f(1.0f, 0.0f, 0.0f);
-           engine.drawFilledCircle(x, y, 10);
-       }
-       if (charge == 0) {
-           glColor3f(0.5f, 0.5f, 0.5f);
-           engine.drawFilledCircle(x, y, 10);
-       }
-       if (charge == -1) {
-           glColor3f(0.0f, 1.0f, 1.0f);
-           engine.drawFilledCircle(x, y, 2);
-       }
-   }
-   void electronUpdate(float speed, vector<Wave>& waves) {
-       theta += speed;
-       x = (orbitalRad * (n*n)) * cosf(theta);
-       y = (orbitalRad * (n*n)) * sinf(theta);
-       if (n!= 1 && exciteTimer <=0.0f) {
-           n-=1;
-           exciteTimer = 0.003f;
-           float waveDirX = (rand() % 2 == 0) ? -1 : 1;
-           float waveDirY = (rand() % 2 == 0) ? -1 : 1;
-           waves.emplace_back(4.2f, vec2((float)x, (float)y), vec2(waveDirX, waveDirY));
-       }
-   }
-   void checkAbsorbtion(Wave& wave) {
-       for (WavePoint& wp : wave.points) {
-            float dist = length(vec2((float)x, (float)y) - wp.localPos);
-            if (dist < 20.0f && wave.energy == 3.2f) {
-                wave.energy = 0.0f;
-                n += 1;
-                exciteTimer += 0.003f;
-                exciteLifetime = random(1.0f, 3.0f, 0.1f);
-                break;
+        // --- Draw Particles ---
+        
+        for (Atom &a : atoms) {
+
+            for (Particle &p : a.particles) {
+                p.draw(a.pos);
+
+                if (p.charge == -1)
+                    p.update(a.pos);
             }
         }
 
-   }
-};
-// ================= Declare Atom Objects ================= //
-vector<Particle> particles = {
-   Particle(0, 0, 1),
-   Particle(50, 50, -1),
-};
 
-
-vector<Wave> waves = { };
-// ================= Main ================= //
-int main () {
-   srand(static_cast<unsigned int>(std::time(nullptr)));
-
-
-   for (int i = 0; i < 25; i++) {
-       float x = static_cast <float> (rand()) / (static_cast <float> (RAND_MAX/800.0f)) - 400.0f;
-       float y = static_cast <float> (rand()) / (static_cast <float> (RAND_MAX/600.0f)) - 300.0f;
-       waves.emplace_back(3.2f, vec2(x, y), vec2(y, x));
-   }
-  
-   float lastTime = glfwGetTime(); float dt;
-   while (!glfwWindowShouldClose(engine.window)) {
-
-       // --- Time Calculation ---
-       dt = engine.timeDT(&lastTime);
-
-       engine.run();
-
-       // ---- Draw Particles ----
-       for (Particle& p : particles) {
-           if (p.exciteTimer > 0) p.exciteTimer -= dt/100;
-
-           p.Draw();
-           if (p.charge == -1){
-               p.electronUpdate(5.0f * dt, waves);
-               cout<< "Electron n: " << p.n << " Timer: " << p.exciteTimer << endl;
-           }
-           for (Wave& w : waves) {
-               p.checkAbsorbtion(w);
-           }
-          
-       }
-
-       // --- Draw Waves ---
-       for (Wave& w : waves) {
-           if (w.energy <= 0.0f) continue;
-           w.Draw();
-           w.update(dt);
-       }
-
-       glfwSwapBuffers(engine.window);
-       glfwPollEvents();
-   }
-
-
-   return 0;
-}
-
-
-
-
-// float useX = fmodf(p.localPos.x, 10.0f);
-// useX -= 5.0f;
-
-
-// float envelope = expf(-(useX * useX) / (2.0f * sigma * sigma));
-// float carrier  = a * sinf(k * useX - phase);
-// p.localPos.y = envelope * carrier;
-
-
-
-
-
+        glfwSwapBuffers(engine.window);
+        glfwPollEvents();
+    }
+} 
