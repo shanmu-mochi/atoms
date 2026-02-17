@@ -141,7 +141,7 @@ struct Engine {
            exit(EXIT_FAILURE);
        }
        // create window
-       window = glfwCreateWindow(WIDTH, HEIGHT, "Quantum Simulation by kavan G", nullptr, nullptr);
+       window = glfwCreateWindow(WIDTH, HEIGHT, "Quantum Simulation by Shanmu R", nullptr, nullptr);
        if (!window) {
            cerr << "Failed to create GLFW window\n";
            glfwTerminate();

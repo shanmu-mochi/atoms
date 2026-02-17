@@ -1,0 +1,1195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Atom - Hydrogen Quantum Orbital Visualizer</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0d1117; color: #e6edf3; overflow-x: hidden;
+        }
+
+        /* -------- Header + Tabs -------- */
+        header {
+            text-align: center; padding: 16px 0 0;
+            border-bottom: 1px solid #21262d;
+        }
+        header h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: 0.5px; margin-bottom: 14px; }
+        .tab-bar { display: flex; justify-content: center; gap: 0; }
+        .tab-btn {
+            background: none; border: none; color: #8b949e; font-size: 15px; font-weight: 600;
+            padding: 10px 28px; cursor: pointer; border-bottom: 2px solid transparent;
+            transition: color 0.2s, border-color 0.2s;
+        }
+        .tab-btn:hover { color: #c9d1d9; }
+        .tab-btn.active { color: #e6edf3; border-bottom-color: #3b82f6; }
+
+        /* -------- Tab Content -------- */
+        .tab-content { display: none; }
+        .tab-content.active { display: flex; }
+
+        /* -------- Simulation Tab -------- */
+        #tab-sim { height: calc(100vh - 72px); min-height: 500px; }
+        .panel {
+            background: #161b22; border-radius: 10px; padding: 20px;
+            margin: 12px; overflow-y: auto;
+        }
+        .controls-panel { width: 260px; flex-shrink: 0; }
+        .viewport-wrap { flex: 1; position: relative; margin: 12px 0 12px 0; }
+
+        /* -------- Canvas -------- */
+        #viewport { width: 100%; height: 100%; display: block; border-radius: 10px; }
+
+        /* -------- Axis Legend -------- */
+        .axis-legend {
+            position: absolute; bottom: 14px; left: 14px; z-index: 10;
+            background: rgba(0,0,0,0.6); padding: 6px 12px; border-radius: 6px;
+            font-size: 12px; font-weight: 700; display: flex; gap: 12px;
+        }
+        .axis-legend span { display: flex; align-items: center; gap: 4px; }
+        .axis-legend .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+        /* -------- Controls -------- */
+        .section-title { font-size: 14px; font-weight: 700; margin-bottom: 14px; color: #c9d1d9; }
+        .control-row {
+            display: flex; align-items: center; justify-content: space-between;
+            margin-bottom: 4px;
+        }
+        .control-row label { font-size: 13px; color: #8b949e; }
+        .control-row .val { font-size: 14px; font-weight: 600; min-width: 28px; text-align: right; }
+        input[type="range"] {
+            -webkit-appearance: none; appearance: none;
+            width: 100%; height: 6px; border-radius: 3px;
+            background: #30363d; outline: none; margin-bottom: 14px;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none; width: 16px; height: 16px;
+            border-radius: 50%; background: #fff; cursor: pointer;
+            box-shadow: 0 0 4px rgba(59,130,246,0.5);
+        }
+        input[type="range"]::-moz-range-thumb {
+            width: 16px; height: 16px; border-radius: 50%;
+            background: #fff; cursor: pointer; border: none;
+        }
+        .divider { border-top: 1px solid #21262d; margin: 10px 0 14px; }
+
+        /* -------- Toggle Switch -------- */
+        .toggle-row {
+            display: flex; align-items: center; justify-content: space-between;
+            margin-bottom: 14px;
+        }
+        .toggle-row label { font-size: 13px; color: #8b949e; }
+        .toggle-switch {
+            position: relative; width: 44px; height: 24px; cursor: pointer;
+        }
+        .toggle-switch input { opacity: 0; width: 0; height: 0; }
+        .toggle-track {
+            position: absolute; inset: 0; background: #30363d; border-radius: 12px;
+            transition: background 0.25s;
+        }
+        .toggle-track::after {
+            content: ''; position: absolute; top: 3px; left: 3px;
+            width: 18px; height: 18px; border-radius: 50%;
+            background: #8b949e; transition: transform 0.25s, background 0.25s;
+        }
+        .toggle-switch input:checked + .toggle-track {
+            background: rgba(34, 197, 94, 0.25);
+        }
+        .toggle-switch input:checked + .toggle-track::after {
+            transform: translateX(20px); background: #22c55e;
+        }
+        .rt-status {
+            font-size: 11px; font-weight: 600; margin-left: 8px;
+            padding: 2px 8px; border-radius: 4px;
+            transition: background 0.25s, color 0.25s;
+        }
+        .rt-status.off { background: #21262d; color: #484f58; }
+        .rt-status.on { background: rgba(34, 197, 94, 0.15); color: #22c55e; }
+
+        /* -------- Generating overlay -------- */
+        .generating {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            background: rgba(0,0,0,0.75); padding: 12px 24px; border-radius: 8px;
+            font-size: 13px; color: #8b949e; z-index: 20; display: none;
+        }
+
+        /* -------- Math Tab -------- */
+        #tab-math {
+            display: none; flex-direction: column; align-items: center;
+            padding: 40px 20px 80px; overflow-y: auto;
+            max-height: calc(100vh - 72px);
+        }
+        #tab-math.active { display: flex; }
+        .math-container { max-width: 860px; width: 100%; }
+        .math-section {
+            background: #161b22; border-radius: 12px; padding: 32px 36px;
+            margin-bottom: 24px; border: 1px solid #21262d;
+        }
+        .math-section h2 {
+            font-size: 1.3rem; font-weight: 700; margin-bottom: 16px;
+            color: #e6edf3; border-bottom: 1px solid #21262d; padding-bottom: 10px;
+        }
+        .math-section h3 {
+            font-size: 1rem; font-weight: 600; margin: 20px 0 10px; color: #3b82f6;
+        }
+        .math-section p {
+            font-size: 14.5px; line-height: 1.8; color: #c9d1d9; margin-bottom: 12px;
+        }
+        .math-section .eq {
+            text-align: center; margin: 18px 0; font-size: 16px;
+            overflow-x: auto; padding: 8px 0;
+        }
+        .math-section ul { margin: 8px 0 14px 20px; }
+        .math-section li { font-size: 14px; line-height: 1.8; color: #c9d1d9; margin-bottom: 4px; }
+        .math-section pre {
+            background: #0d1117; border-radius: 8px; padding: 16px 20px;
+            overflow-x: auto; font-size: 13px; line-height: 1.6;
+            border: 1px solid #21262d; margin: 12px 0;
+        }
+        .math-section .note {
+            background: rgba(59,130,246,0.08); border-left: 3px solid #3b82f6;
+            padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 14px 0;
+            font-size: 13.5px; color: #8b949e;
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>Atom - Hydrogen Quantum Orbital Visualizer</h1>
+        <div class="tab-bar">
+            <button class="tab-btn active" data-tab="tab-sim">Simulation</button>
+            <button class="tab-btn" data-tab="tab-math">Math &amp; Theory</button>
+        </div>
+    </header>
+
+    <!-- ==================== SIMULATION TAB ==================== -->
+    <div class="tab-content active" id="tab-sim">
+        <div class="panel controls-panel">
+            <div class="section-title">Orbital Controls</div>
+            <div class="control-row"><label>n (Principal)</label><span class="val" id="v-n">2</span></div>
+            <input type="range" id="s-n" min="1" max="10" value="2" step="1">
+            <div class="control-row"><label>l (Azimuthal)</label><span class="val" id="v-l">1</span></div>
+            <input type="range" id="s-l" min="0" max="1" value="1" step="1">
+            <div class="control-row"><label>m (Magnetic)</label><span class="val" id="v-m">0</span></div>
+            <input type="range" id="s-m" min="-1" max="1" value="0" step="1">
+            <div class="control-row"><label>Color Scale</label><span class="val" id="v-cs">3</span></div>
+            <input type="range" id="s-cs" min="0.5" max="20" value="3" step="0.5">
+            <div class="control-row"><label>Particles</label><span class="val" id="v-np">100000</span></div>
+            <input type="range" id="s-np" min="10000" max="500000" value="100000" step="10000">
+            <div class="divider"></div>
+            <div class="section-title">Rendering</div>
+            <div class="toggle-row">
+                <label>Ray Tracing</label>
+                <div style="display:flex;align-items:center;">
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="rt-toggle">
+                        <span class="toggle-track"></span>
+                    </label>
+                    <span class="rt-status off" id="rt-label">OFF</span>
+                </div>
+            </div>
+            <p id="rt-info" style="font-size:11px;color:#484f58;margin-bottom:14px;display:none;">Native C++ window launched. Use W/S (n), E/D (l), R/F (m) keys in that window.</p>
+            <div class="divider"></div>
+            <div class="section-title">Clipping</div>
+            <div class="control-row"><label>X Clip</label><span class="val" id="v-cx">0</span></div>
+            <input type="range" id="s-cx" min="-1" max="1" value="0" step="0.01">
+            <div class="control-row"><label>Y Clip</label><span class="val" id="v-cy">0</span></div>
+            <input type="range" id="s-cy" min="-1" max="1" value="0" step="0.01">
+            <div class="control-row"><label>Z Clip</label><span class="val" id="v-cz">0</span></div>
+            <input type="range" id="s-cz" min="-1" max="1" value="0" step="0.01">
+        </div>
+        <div class="viewport-wrap">
+            <div class="generating" id="gen-overlay">Generating particles...</div>
+            <div class="axis-legend">
+                <span><span class="dot" style="background:#ef4444"></span> X</span>
+                <span><span class="dot" style="background:#22c55e"></span> Y</span>
+                <span><span class="dot" style="background:#3b82f6"></span> Z</span>
+            </div>
+            <canvas id="viewport"></canvas>
+        </div>
+    </div>
+
+    <!-- ==================== MATH TAB ==================== -->
+    <div class="tab-content" id="tab-math">
+        <div class="math-container">
+
+            <!-- 1. INTRODUCTION -->
+            <div class="math-section">
+                <h2>1. The Hydrogen Atom Problem</h2>
+                <p>The hydrogen atom consists of a single proton and a single electron bound by the Coulomb potential. It is the simplest atom and the only one for which the Schrodinger equation can be solved exactly in closed form. The solutions form the foundation of all atomic orbital theory.</p>
+                <p>We work in <strong>atomic units</strong> where \(\hbar = m_e = e = 4\pi\epsilon_0 = 1\), and the Bohr radius \(a_0 = 1\). In these units, the Coulomb potential simplifies to \(V(r) = -1/r\).</p>
+            </div>
+
+            <!-- 2. SCHRODINGER EQUATION -->
+            <div class="math-section">
+                <h2>2. The Time-Independent Schrodinger Equation</h2>
+                <p>The stationary states of hydrogen satisfy the eigenvalue problem:</p>
+                <div class="eq">\[\hat{H}\,\psi(\mathbf{r}) = E\,\psi(\mathbf{r})\]</div>
+                <p>where the Hamiltonian is:</p>
+                <div class="eq">\[\hat{H} = -\frac{\hbar^2}{2m_e}\nabla^2 + V(r) = -\frac{\hbar^2}{2m_e}\nabla^2 - \frac{e^2}{4\pi\epsilon_0\,r}\]</div>
+                <p>The Laplacian in spherical coordinates \((r, \theta, \phi)\) is:</p>
+                <div class="eq">\[\nabla^2 = \frac{1}{r^2}\frac{\partial}{\partial r}\!\left(r^2\frac{\partial}{\partial r}\right) + \frac{1}{r^2\sin\theta}\frac{\partial}{\partial\theta}\!\left(\sin\theta\,\frac{\partial}{\partial\theta}\right) + \frac{1}{r^2\sin^2\!\theta}\frac{\partial^2}{\partial\phi^2}\]</div>
+                <p>Because the Coulomb potential \(V(r)\) depends only on \(r\), the equation is separable in spherical coordinates.</p>
+            </div>
+
+            <!-- 3. SEPARATION OF VARIABLES -->
+            <div class="math-section">
+                <h2>3. Separation of Variables &amp; Quantum Numbers</h2>
+                <p>We write the full wave function as a product of radial and angular parts:</p>
+                <div class="eq">\[\psi_{nlm}(r,\theta,\phi) = R_{nl}(r)\;\cdot\;Y_l^{\,m}(\theta,\phi)\]</div>
+                <p>Substituting into the Schrodinger equation and separating yields three quantum numbers that fully characterize each orbital:</p>
+                <ul>
+                    <li><strong>\(n\) (Principal)</strong> &mdash; determines the energy level and overall size. \(n = 1, 2, 3, \ldots\) The energy eigenvalues are \(E_n = -\dfrac{1}{2n^2}\) (in atomic units).</li>
+                    <li><strong>\(l\) (Azimuthal / Angular Momentum)</strong> &mdash; determines the shape. \(l = 0, 1, \ldots, n{-}1\). Corresponds to s, p, d, f, ... orbitals. The total orbital angular momentum is \(L = \sqrt{l(l+1)}\,\hbar\).</li>
+                    <li><strong>\(m\) (Magnetic)</strong> &mdash; determines the orientation. \(m = -l, -l{+}1, \ldots, l{-}1, l\). The z-component of angular momentum is \(L_z = m\hbar\).</li>
+                </ul>
+                <div class="note">For a given \(n\), there are \(n^2\) distinct orbitals (summing over all valid \(l\) and \(m\)). Including spin, the total degeneracy of energy level \(n\) is \(2n^2\).</div>
+            </div>
+
+            <!-- 4. RADIAL WAVE FUNCTION -->
+            <div class="math-section">
+                <h2>4. Radial Wave Function \(R_{nl}(r)\)</h2>
+                <p>The radial equation, after the substitution \(\rho = 2r/(na_0)\), yields solutions in terms of the <strong>Associated Laguerre polynomials</strong>:</p>
+                <div class="eq">\[R_{nl}(r) = \sqrt{\left(\frac{2}{n\,a_0}\right)^{\!3} \frac{(n-l-1)!}{2n\,[(n+l)!]}} \;\cdot\; e^{-\rho/2} \;\cdot\; \rho^{\,l} \;\cdot\; L_{n-l-1}^{\;2l+1}(\rho)\]</div>
+                <p>where \(\rho = \frac{2r}{n\,a_0}\). The normalization ensures \(\int_0^\infty |R_{nl}(r)|^2\,r^2\,dr = 1\).</p>
+
+                <h3>Associated Laguerre Polynomials</h3>
+                <p>The polynomials \(L_k^{\alpha}(\rho)\) are computed using the three-term recurrence relation:</p>
+                <div class="eq">\[L_0^{\alpha}(\rho) = 1, \qquad L_1^{\alpha}(\rho) = 1 + \alpha - \rho\]</div>
+                <div class="eq">\[k\,L_k^{\alpha}(\rho) = (2k - 1 + \alpha - \rho)\,L_{k-1}^{\alpha}(\rho) \;-\; (k - 1 + \alpha)\,L_{k-2}^{\alpha}(\rho)\]</div>
+                <p>where \(k = n - l - 1\) and \(\alpha = 2l + 1\) for the hydrogen atom.</p>
+
+                <h3>Implementation</h3>
+                <pre><code class="language-cpp">// Radial probability density: r^2 * |R_nl(r)|^2
+double rho = 2.0 * r / (n * a0);
+int k = n - l - 1;       // Laguerre polynomial degree
+int alpha = 2 * l + 1;   // Laguerre polynomial order
+
+// Laguerre recurrence: L_k^alpha(rho)
+double L = 1.0;
+if (k == 1) {
+    L = 1.0 + alpha - rho;
+} else if (k > 1) {
+    double Lm2 = 1.0;
+    double Lm1 = 1.0 + alpha - rho;
+    for (int j = 2; j <= k; ++j) {
+        L = ((2*j - 1 + alpha - rho) * Lm1
+           - (j - 1 + alpha) * Lm2) / j;
+        Lm2 = Lm1;
+        Lm1 = L;
+    }
+}
+
+// Normalization constant
+double norm = pow(2.0/(n*a0), 3)
+            * tgamma(n - l)          // (n-l-1)!
+            / (2.0 * n * tgamma(n + l + 1));  // 2n * (n+l)!
+
+double R = sqrt(norm) * exp(-rho/2.0) * pow(rho, l) * L;
+double radial_prob = r * r * R * R;  // radial PDF</code></pre>
+            </div>
+
+            <!-- 5. SPHERICAL HARMONICS -->
+            <div class="math-section">
+                <h2>5. Spherical Harmonics \(Y_l^{\,m}(\theta, \phi)\)</h2>
+                <p>The angular part of the wave function is given by the spherical harmonics:</p>
+                <div class="eq">\[Y_l^{\,m}(\theta, \phi) = \sqrt{\frac{(2l+1)}{4\pi}\,\frac{(l-|m|)!}{(l+|m|)!}}\;\cdot\;P_l^{\,|m|}(\cos\theta)\;\cdot\;e^{im\phi}\]</div>
+                <p>Since we are visualizing \(|\psi|^2\), the \(e^{im\phi}\) phase factor drops out (its modulus is 1). The angular probability depends only on \(\theta\) through the <strong>Associated Legendre polynomial</strong> \(P_l^m(\cos\theta)\).</p>
+
+                <h3>Associated Legendre Polynomials</h3>
+                <p>We compute \(P_l^m(x)\) where \(x = \cos\theta\) using the standard recurrence. Starting from:</p>
+                <div class="eq">\[P_m^m(x) = (-1)^m\,(2m-1)!!\,(1 - x^2)^{m/2}\]</div>
+                <p>Then stepping up in \(l\):</p>
+                <div class="eq">\[P_{m+1}^m(x) = x\,(2m+1)\,P_m^m(x)\]</div>
+                <div class="eq">\[(l - m)\,P_l^m(x) = (2l-1)\,x\,P_{l-1}^m(x) - (l + m - 1)\,P_{l-2}^m(x)\]</div>
+
+                <h3>Implementation</h3>
+                <pre><code class="language-cpp">// Associated Legendre P_l^|m|(cos(theta))
+double x = cos(theta);
+int absM = abs(m);
+
+// Base case: P_m^m
+double Pmm = 1.0;
+if (absM > 0) {
+    double somx2 = sqrt((1.0 - x) * (1.0 + x));
+    double fact = 1.0;
+    for (int j = 1; j <= absM; ++j) {
+        Pmm *= -fact * somx2;   // builds (-1)^m * (2m-1)!! * (1-x^2)^(m/2)
+        fact += 2.0;
+    }
+}
+
+double Plm;
+if (l == absM) {
+    Plm = Pmm;                          // P_m^m
+} else {
+    double Pm1m = x * (2*absM + 1) * Pmm;  // P_{m+1}^m
+    if (l == absM + 1) {
+        Plm = Pm1m;
+    } else {
+        // Recurrence for l >= m+2
+        for (int ll = absM + 2; ll <= l; ++ll) {
+            double Pll = ((2*ll - 1) * x * Pm1m
+                        - (ll + absM - 1) * Pmm) / (ll - absM);
+            Pmm  = Pm1m;
+            Pm1m = Pll;
+        }
+        Plm = Pm1m;
+    }
+}
+
+double angular_prob = sin(theta) * Plm * Plm;  // angular PDF</code></pre>
+            </div>
+
+            <!-- 6. PROBABILITY DENSITY -->
+            <div class="math-section">
+                <h2>6. Probability Density \(|\psi|^2\)</h2>
+                <p>The full probability density of finding the electron at position \((r, \theta, \phi)\) is:</p>
+                <div class="eq">\[|\psi_{nlm}(r,\theta,\phi)|^2 = |R_{nl}(r)|^2 \;\cdot\; |Y_l^{\,m}(\theta,\phi)|^2\]</div>
+                <p>The <strong>radial probability density</strong> -- the probability of finding the electron between \(r\) and \(r + dr\) regardless of direction -- is:</p>
+                <div class="eq">\[P(r)\,dr = r^2\,|R_{nl}(r)|^2\,dr\]</div>
+                <p>The factor of \(r^2\) comes from the volume element in spherical coordinates \(dV = r^2 \sin\theta\,dr\,d\theta\,d\phi\). This is why higher-\(n\) orbitals have their probability peak further from the nucleus, even though the exponential decay \(e^{-r/(na_0)}\) pulls the wave function toward the origin.</p>
+                <p>The <strong>angular probability density</strong> for \(\theta\) is:</p>
+                <div class="eq">\[P(\theta)\,d\theta = |P_l^{\,|m|}(\cos\theta)|^2\,\sin\theta\;d\theta\]</div>
+                <p>The azimuthal angle \(\phi\) is uniformly distributed in \([0, 2\pi)\) because \(|e^{im\phi}|^2 = 1\).</p>
+                <div class="note">The sign of \(m\) does not affect the shape of the probability density -- it only affects the direction of probability current flow (the electron's angular momentum around the z-axis).</div>
+            </div>
+
+            <!-- 7. MONTE CARLO / INVERSE CDF -->
+            <div class="math-section">
+                <h2>7. Inverse CDF Sampling</h2>
+                <p>To visualize the orbital, we need to place points in 3D space according to the probability density \(|\psi|^2\). We sample each coordinate independently using <strong>inverse transform sampling</strong>.</p>
+                <p>Given a probability density function \(f(x)\), its cumulative distribution function (CDF) is:</p>
+                <div class="eq">\[F(x) = \int_{-\infty}^{x} f(t)\,dt\]</div>
+                <p>To draw a sample \(X\) from \(f\), we draw \(U \sim \text{Uniform}(0,1)\) and compute:</p>
+                <div class="eq">\[X = F^{-1}(U)\]</div>
+
+                <h3>CDF Sampling -- Visual Explanation</h3>
+                <p>CDF sampling is like throwing a ball into buckets with different widths. Buckets with larger widths (higher probability) are more likely to catch the ball:</p>
+
+                <!-- CDF Sampling Diagram -->
+                <svg viewBox="0 0 760 340" style="width:100%;max-width:760px;margin:18px auto;display:block;" xmlns="http://www.w3.org/2000/svg">
+                    <!-- Background -->
+                    <rect width="760" height="340" rx="8" fill="#0d1117"/>
+
+                    <!-- Title -->
+                    <text x="380" y="28" text-anchor="middle" fill="#e6edf3" font-size="15" font-weight="700" font-family="monospace">CDF Sampling</text>
+
+                    <!-- Random number label -->
+                    <text x="380" y="58" text-anchor="middle" fill="#c9d1d9" font-size="12" font-family="monospace">Random Num u ~ Uniform(0, 1)</text>
+
+                    <!-- Arrow down from random number -->
+                    <line x1="260" y1="66" x2="260" y2="88" stroke="#22c55e" stroke-width="2"/>
+                    <polygon points="256,88 264,88 260,96" fill="#22c55e"/>
+                    <text x="275" y="82" fill="#22c55e" font-size="11" font-family="monospace">e.g. 0.3</text>
+
+                    <!-- CDF bar (number line 0 to 1) -->
+                    <rect x="60" y="100" width="640" height="32" rx="4" fill="none" stroke="#3b82f6" stroke-width="2"/>
+
+                    <!-- 0 and 1 labels -->
+                    <text x="52" y="121" text-anchor="end" fill="#8b949e" font-size="13" font-weight="700" font-family="monospace">0</text>
+                    <text x="708" y="121" fill="#8b949e" font-size="13" font-weight="700" font-family="monospace">1</text>
+
+                    <!-- 0.5 marker -->
+                    <line x1="380" y1="100" x2="380" y2="132" stroke="#484f58" stroke-width="1" stroke-dasharray="3,3"/>
+                    <text x="380" y="145" text-anchor="middle" fill="#484f58" font-size="10" font-family="monospace">.5</text>
+
+                    <!-- Bucket dividers (uneven widths = different probabilities) -->
+                    <line x1="120" y1="100" x2="120" y2="132" stroke="#484f58" stroke-width="1"/>
+                    <line x1="195" y1="100" x2="195" y2="132" stroke="#484f58" stroke-width="1"/>
+                    <line x1="290" y1="100" x2="290" y2="132" stroke="#484f58" stroke-width="1"/>
+                    <line x1="410" y1="100" x2="410" y2="132" stroke="#484f58" stroke-width="1"/>
+                    <line x1="505" y1="100" x2="505" y2="132" stroke="#484f58" stroke-width="1"/>
+                    <line x1="575" y1="100" x2="575" y2="132" stroke="#484f58" stroke-width="1"/>
+                    <line x1="630" y1="100" x2="630" y2="132" stroke="#484f58" stroke-width="1"/>
+                    <line x1="665" y1="100" x2="665" y2="132" stroke="#484f58" stroke-width="1"/>
+
+                    <!-- Highlight the bucket where u=0.3 lands -->
+                    <rect x="195" y="101" width="95" height="30" rx="2" fill="rgba(34,197,94,0.15)"/>
+
+                    <!-- Tick mark where u=0.3 hits -->
+                    <line x1="260" y1="96" x2="260" y2="132" stroke="#22c55e" stroke-width="2"/>
+
+                    <!-- Probability curve above buckets (visual) -->
+                    <path d="M60,98 Q120,60 195,70 Q290,50 380,85 Q505,95 630,97 Q680,98 700,99" fill="none" stroke="#ef4444" stroke-width="1.5" stroke-dasharray="4,3"/>
+                    <text x="315" y="55" fill="#ef4444" font-size="10" font-family="monospace">P(r) = r^2 |R(r)|^2</text>
+
+                    <!-- Bucket labels below -->
+                    <text x="90" y="165" text-anchor="middle" fill="#8b949e" font-size="9" font-family="monospace">...</text>
+                    <text x="157" y="165" text-anchor="middle" fill="#8b949e" font-size="9" font-family="monospace">r=5.0e-11</text>
+                    <text x="242" y="165" text-anchor="middle" fill="#22c55e" font-size="9" font-weight="700" font-family="monospace">r=5.2e-11</text>
+                    <text x="350" y="165" text-anchor="middle" fill="#8b949e" font-size="9" font-family="monospace">r=5.4e-11</text>
+                    <text x="457" y="165" text-anchor="middle" fill="#8b949e" font-size="9" font-family="monospace">r=5.6e-11</text>
+                    <text x="540" y="165" text-anchor="middle" fill="#8b949e" font-size="9" font-family="monospace">r=5.8e-11</text>
+                    <text x="602" y="165" text-anchor="middle" fill="#8b949e" font-size="9" font-family="monospace">r=5.9e-11</text>
+                    <text x="680" y="165" text-anchor="middle" fill="#8b949e" font-size="9" font-family="monospace">...</text>
+
+                    <!-- Wider buckets = higher probability annotation -->
+                    <path d="M195,175 L195,185 L290,185 L290,175" fill="none" stroke="#3b82f6" stroke-width="1"/>
+                    <text x="242" y="198" text-anchor="middle" fill="#3b82f6" font-size="10" font-family="monospace">wider = higher P</text>
+
+                    <!-- N buckets annotation -->
+                    <circle cx="100" cy="240" r="12" fill="#484f58"/>
+                    <text x="124" y="238" fill="#e6edf3" font-size="13" font-weight="700" font-family="monospace">N = 4096 buckets</text>
+                    <text x="124" y="256" fill="#8b949e" font-size="11" font-family="monospace">spanning 0 &lt; r &lt; rMax</text>
+                    <text x="124" y="272" fill="#8b949e" font-size="11" font-family="monospace">each with width dr = rMax / (N-1)</text>
+
+                    <!-- Steps annotation -->
+                    <text x="430" y="225" fill="#c9d1d9" font-size="11" font-family="monospace">1. Compute PDF at each bucket: P_i = r_i^2 * R(r_i)^2</text>
+                    <text x="430" y="245" fill="#c9d1d9" font-size="11" font-family="monospace">2. Accumulate into CDF: C_i = sum(P_0..P_i)</text>
+                    <text x="430" y="265" fill="#c9d1d9" font-size="11" font-family="monospace">3. Normalize: C_i /= C_N (so C goes 0 to 1)</text>
+                    <text x="430" y="285" fill="#22c55e" font-size="11" font-weight="700" font-family="monospace">4. Draw u ~ U(0,1), binary search C</text>
+                    <text x="430" y="305" fill="#c9d1d9" font-size="11" font-family="monospace">5. Return: r_sample = idx * dr</text>
+
+                    <!-- Arrow showing the result -->
+                    <line x1="242" y1="165" x2="242" y2="210" stroke="#22c55e" stroke-width="1.5" stroke-dasharray="3,3"/>
+                    <text x="242" y="225" text-anchor="middle" fill="#22c55e" font-size="11" font-weight="700" font-family="monospace">sampled r</text>
+                </svg>
+
+                <p>The key insight: buckets where the probability density \(P(r) = r^2|R_{nl}(r)|^2\) is high are <strong>wider</strong> in CDF space. So a uniform random number \(u\) is more likely to land in those wide buckets, naturally producing samples that follow the target distribution.</p>
+
+                <p>Since the analytic inverse of the CDF is not available for our radial/angular distributions, we:</p>
+                <ul>
+                    <li>Discretize the domain into \(N\) bins (e.g. \(N = 4096\) for \(r\), \(N = 2048\) for \(\theta\))</li>
+                    <li>Compute the PDF at each bin, then accumulate into a discrete CDF</li>
+                    <li>Normalize so the CDF goes from 0 to 1</li>
+                    <li>To sample: draw \(u \sim U(0,1)\), then binary search the CDF to find the bin index</li>
+                </ul>
+
+                <h3>Implementation</h3>
+                <pre><code class="language-cpp">// Build CDF for radial sampling
+const int N = 4096;
+const double rMax = 10.0 * n * n * a0;
+vector&lt;double&gt; cdf(N);
+double dr = rMax / (N - 1);
+double sum = 0.0;
+
+for (int i = 0; i &lt; N; ++i) {
+    double r = i * dr;
+    // Radial probability function (line 50-51 of atom_realtime.cpp)
+    double rho = 2.0 * r / (n * a0);
+    // ... compute Laguerre polynomial L ...
+    double R = sqrt(norm) * exp(-rho/2) * pow(rho, l) * L;
+    double pdf = r * r * R * R;  // P(r) = r^2 * |R_nl(r)|^2
+    sum += pdf;
+    cdf[i] = sum;
+}
+for (double&amp; v : cdf) v /= sum;  // normalize to [0, 1]
+
+// Sample: draw uniform u, binary search CDF
+uniform_real_distribution&lt;double&gt; dis(0.0, 1.0);
+double u = dis(gen);
+int idx = lower_bound(cdf.begin(), cdf.end(), u) - cdf.begin();
+double r_sample = idx * (rMax / (N - 1));</code></pre>
+                <p>The same procedure is applied for \(\theta\), using the angular PDF \(|P_l^m(\cos\theta)|^2 \sin\theta\). The azimuthal angle \(\phi\) is sampled uniformly: \(\phi = 2\pi \cdot U\).</p>
+                <div class="note">This is the same approach used in the C++ implementation (atom_realtime.cpp, lines 38-65). The resolution of N=4096 bins provides sufficient accuracy while keeping the CDF build and binary search fast. The entire sampling step runs in O(N) for the build and O(log N) per sample.</div>
+            </div>
+
+            <!-- 8. PROBABILITY CURRENT -->
+            <div class="math-section">
+                <h2>8. Probability Current &amp; Orbital Motion</h2>
+
+                <h3>8.1 Derivation from the Continuity Equation</h3>
+                <p>Following <strong>Wysin (2011)</strong>, we start from the requirement that probability is conserved. For a wave function \(\psi(\mathbf{r},t)\) obeying \(i\hbar\dot\psi = \hat H\psi\), the probability density \(\rho = |\psi|^2\) satisfies the <strong>continuity equation</strong>:</p>
+                <div class="eq">\[\frac{\partial \rho}{\partial t} + \nabla \cdot \mathbf{j} = 0\]</div>
+
+                <p>To find \(\mathbf{j}\), compute the time derivative of \(|\psi|^2\):</p>
+                <div class="eq">\[\frac{\partial}{\partial t}|\psi|^2 = \dot\psi^*\psi + \psi^*\dot\psi = \frac{1}{-i\hbar}(\hat H^*\psi^*)\psi + \frac{1}{i\hbar}\psi^*(\hat H\psi)\]</div>
+
+                <p>For the kinetic momentum operator \(\vec\pi = \hat{\mathbf{p}} - \frac{e}{c}\hat{\mathbf{A}}\) (with \(\hat{\mathbf{p}} = -i\hbar\nabla\)), the potential terms cancel and only the kinetic energy survives:</p>
+                <div class="eq">\[\frac{\partial}{\partial t}|\psi|^2 = \frac{1}{i\hbar}\frac{1}{2m_e}\left[\psi^*(\vec\pi^2\psi) - (\vec\pi^2\psi)^*\psi\right]\]</div>
+
+                <p>For a free hydrogen atom (no external EM fields, \(\mathbf{A}=0\)), this reduces to:</p>
+                <div class="eq">\[\frac{\partial}{\partial t}|\psi|^2 = \frac{\hbar}{2m_e i}\left[\psi^*\nabla^2\psi - (\nabla^2\psi^*)\psi\right] = -\nabla\cdot\underbrace{\frac{\hbar}{2m_e i}\left[\psi^*\nabla\psi - \psi\nabla\psi^*\right]}_{\mathbf{j}}\]</div>
+
+                <p>Therefore the <strong>probability current density</strong> is:</p>
+                <div class="eq">\[\boxed{\;\mathbf{j} = \frac{\hbar}{2m_e i}\left[\psi^*\nabla\psi - \psi\nabla\psi^*\right] = \frac{\hbar}{m_e}\,\mathrm{Im}\!\left(\psi^*\nabla\psi\right)\;}\]</div>
+
+                <h3>8.2 Evaluating for Hydrogen Eigenstates</h3>
+                <p>The hydrogen eigenstate is \(\psi_{nlm}(r,\theta,\phi) = R_{nl}(r)\,\Theta_l^m(\theta)\,e^{im\phi}\) (times a time phase \(e^{-iEt/\hbar}\) that cancels in \(|\psi|^2\)). The gradient in spherical coordinates is:</p>
+                <div class="eq">\[\nabla = \hat r\frac{\partial}{\partial r} + \hat\theta\frac{1}{r}\frac{\partial}{\partial\theta} + \hat\phi\frac{1}{r\sin\theta}\frac{\partial}{\partial\phi}\]</div>
+
+                <p>Computing \(\psi^*\nabla\psi\) component by component:</p>
+                <ul>
+                    <li><strong>\(\hat r\) component:</strong> \(\frac{\partial\psi}{\partial r} = R'_{nl}\,\Theta_l^m\,e^{im\phi}\). Product with \(\psi^*\) is real. \(\mathrm{Im}[\cdot] = 0\). <em>No radial current.</em></li>
+                    <li><strong>\(\hat\theta\) component:</strong> \(\frac{1}{r}\frac{\partial\psi}{\partial\theta} = \frac{R_{nl}}{r}(\Theta_l^m)'\,e^{im\phi}\). Product with \(\psi^*\) is real. \(\mathrm{Im}[\cdot] = 0\). <em>No polar current.</em></li>
+                    <li><strong>\(\hat\phi\) component:</strong> \(\frac{1}{r\sin\theta}\frac{\partial\psi}{\partial\phi} = \frac{im}{r\sin\theta}\psi\). Thus \(\psi^*\cdot\frac{im}{r\sin\theta}\psi = \frac{im}{r\sin\theta}|\psi|^2\).</li>
+                </ul>
+
+                <p>Taking the imaginary part:</p>
+                <div class="eq">\[\boxed{\;\mathbf{j} = \frac{\hbar\,m}{m_e\,r\sin\theta}\,|\psi_{nlm}|^2\;\hat\phi\;}\]</div>
+
+                <p>This is purely azimuthal: the electron probability flows in circles around the z-axis.</p>
+
+                <h3>8.3 Physical interpretation</h3>
+                <ul>
+                    <li>\(m = 0\): no probability current. Orbital is static.</li>
+                    <li>\(m > 0\): counterclockwise flow around the z-axis (right-hand rule).</li>
+                    <li>\(m < 0\): clockwise flow.</li>
+                    <li>The current density is proportional to \(|\psi|^2\) -- it is strongest where the particle is most likely to be found, and vanishes in the nodes.</li>
+                </ul>
+
+                <h3>8.4 Angular velocity &amp; the 1/r^2 problem</h3>
+                <p>Dividing the current density by \(|\psi|^2\) gives the "drift velocity" of probability:</p>
+                <div class="eq">\[v_\phi = \frac{j_\phi}{|\psi|^2} = \frac{\hbar\,m}{m_e\,r\sin\theta}\]</div>
+                <p>The angular velocity (rate of change of \(\phi\)) is:</p>
+                <div class="eq">\[\omega_{\text{exact}} = \frac{v_\phi}{r\sin\theta} = \frac{\hbar\,m}{m_e\,r^2\sin^2\!\theta}\]</div>
+                <p>In atomic units (\(\hbar=1,\,m_e=1\)):</p>
+                <div class="eq">\[\omega_{\text{exact}} = \frac{m}{r^2\sin^2\!\theta}\]</div>
+
+                <p>The \(\mathbf{1/r^2}\) <strong>radial falloff</strong> creates a huge dynamic range. For \(n=3\), particles range from \(r \sim 1\) to \(r \sim 30\,a_0\). The ratio of angular velocities is \(30^2 : 1^2 = 900 : 1\). In a visualization, the outer 90% of particles appear frozen while only the inner core rotates visibly.</p>
+
+                <div class="note"><strong>The physics is correct</strong> -- outer particles really do rotate \(r^2\) times slower. But since we want the viewer to <em>see</em> the probability flow across the entire cloud, we apply a visual compression.</div>
+
+                <h3>8.5 Visual compression for the simulation</h3>
+                <p>We use a <strong>compressed power law</strong> that preserves the sign, direction, and relative ordering of \(\omega\) while reducing the dynamic range:</p>
+                <div class="eq">\[\omega_{\text{vis}} = \frac{m \cdot C}{(r / r_{\text{ref}})^\alpha \;\sin^2\!\theta \;\cdot\; r_{\text{ref}}}\]</div>
+                <p>where:</p>
+                <ul>
+                    <li>\(\alpha = 0.6\) (instead of 2.0) -- compresses the radial falloff so outer particles still visibly orbit.</li>
+                    <li>\(r_{\text{ref}} = 2n^2 a_0\) -- the classical turning-point radius, normalizing the scale to the orbital size.</li>
+                    <li>\(C = 1.5\) -- a visual speed factor.</li>
+                </ul>
+                <p>With \(\alpha = 0.6\), the speed ratio between \(r=1\) and \(r=30\) is only \(30^{0.6} \approx 7.2\) (vs. 900 for the exact formula). Inner particles still orbit faster, but <strong>all particles visibly rotate</strong>, correctly conveying that probability current extends throughout the entire orbital.</p>
+
+                <h3>8.6 Pole suppression (natural regularization)</h3>
+                <p>The singularity at \(\theta = 0, \pi\) (the poles, where \(\sin\theta \to 0\)) does not cause problems because the spherical harmonic amplitude \(|Y_l^m|^2 \propto \sin^{2|m|}\theta\) suppresses particle density near the poles whenever \(m \neq 0\). The sampling CDF naturally avoids placing particles where \(\sin\theta \approx 0\), so the \(1/\sin^2\theta\) divergence is never reached.</p>
+
+                <h3>8.7 Animation: XZ-plane rotation</h3>
+                <p>Each frame, every particle is rotated in the XZ-plane by \(\Delta\phi = \omega_{\text{vis}} \cdot \Delta t\). Since \(r\) and \(\theta\) are constants of motion (the particle stays on its spherical shell), this is a simple 2D rotation:</p>
+                <div class="eq">\[\begin{pmatrix} x' \\ z' \end{pmatrix} = \begin{pmatrix} \cos\Delta\phi & -\sin\Delta\phi \\ \sin\Delta\phi & \cos\Delta\phi \end{pmatrix} \begin{pmatrix} x \\ z \end{pmatrix}, \qquad y' = y\]</div>
+
+                <h3>Implementation (C++, exact physics)</h3>
+                <pre><code class="language-cpp">vec3 calculateProbabilityFlow(Particle&amp; p, int n, int l, int m) {
+    double r = length(p.pos);
+    if (r &lt; 1e-6) return vec3(0.0f);
+    double theta = acos(p.pos.y / r);
+    double phi   = atan2(p.pos.z, p.pos.x);
+
+    // Exact probability current velocity:
+    // v_phi = hbar * m / (m_e * r * sin(theta))
+    double sinTheta = sin(theta);
+    if (abs(sinTheta) &lt; 1e-4) sinTheta = 1e-4;
+    double v_mag = hbar * m / (m_e * r * sinTheta);
+
+    // Convert phi-direction to Cartesian
+    return vec3(-v_mag * sin(phi), 0.0, v_mag * cos(phi));
+}</code></pre>
+
+                <h3>Implementation (JavaScript, visually compressed)</h3>
+                <pre><code class="language-javascript">// At generation: precompute compressed angular velocity per particle
+const sinT = Math.sin(theta);
+const sin2T = sinT * sinT;
+const rRef  = 2 * n * n * a0;   // classical turning point
+const alpha = 0.6;               // compression exponent (exact = 2.0)
+const C     = 1.5;               // visual speed factor
+
+if (sin2T > 1e-4 &amp;&amp; r > 1e-4) {
+    const rNorm = r / rRef;
+    omega[i] = m * C / (Math.pow(rNorm, alpha) * sin2T * rRef);
+} else {
+    omega[i] = 0;
+}
+omega[i] = clamp(omega[i], -4.0, 4.0);
+
+// Each frame: rotate particle in XZ-plane (around Y-axis)
+const dphi = omega[i] * dt;
+pos[i*3]   = x * cos(dphi) - z * sin(dphi);
+pos[i*3+2] = x * sin(dphi) + z * cos(dphi);
+// y unchanged -- particle stays on its shell</code></pre>
+
+                <div class="note">The compressed exponent \(\alpha = 0.6\) is a visualization choice, not physics. The native C++ raytracer uses the exact \(\omega = m/(r^2\sin^2\theta)\) formula. Both correctly show probability flowing in the \(\hat\phi\) direction with the same sign as \(m\).</div>
+            </div>
+
+            <!-- 9. COLOR MAPPING -->
+            <div class="math-section">
+                <h2>9. Visualization &amp; Color Mapping</h2>
+                <p>Each sampled point is colored according to its local probability density \(|\psi|^2\). The intensity is mapped through a <strong>fire/heat colormap</strong> that interpolates between six color stops:</p>
+                <div class="eq">\[\text{Black} \;\to\; \text{Purple} \;\to\; \text{Red} \;\to\; \text{Orange} \;\to\; \text{Yellow} \;\to\; \text{White}\]</div>
+                <p>The intensity is computed as the product of radial and angular parts and then scaled:</p>
+                <div class="eq">\[I = |R_{nl}(r)|^2 \cdot |P_l^m(\cos\theta)|^2 \cdot S \cdot 5^n\]</div>
+                <p>where \(S\) is a user-controlled color scale parameter. The \(5^n\) factor compensates for the rapid decrease in probability density at higher \(n\) (the orbital spreads over a much larger volume).</p>
+
+                <h3>Implementation</h3>
+                <pre><code class="language-cpp">vec4 heatmap_fire(float value) {
+    value = clamp(value, 0.0f, 1.0f);
+    // Six color stops: black, purple, red, orange, yellow, white
+    vec4 colors[6] = {
+        {0.0, 0.0, 0.0, 1.0},   // Black
+        {0.5, 0.0, 0.99, 1.0},  // Dark Purple
+        {0.8, 0.0, 0.0, 1.0},   // Deep Red
+        {1.0, 0.5, 0.0, 1.0},   // Orange
+        {1.0, 1.0, 0.0, 1.0},   // Yellow
+        {1.0, 1.0, 1.0, 1.0}    // White (highest probability)
+    };
+    // Linear interpolation between adjacent stops
+    float scaled = value * 5.0;
+    int i = int(scaled);
+    float t = scaled - i;
+    return mix(colors[i], colors[min(i+1, 5)], t);
+}</code></pre>
+                <div class="note">The additive blending used in the renderer means overlapping particles brighten each other, naturally producing the glowing effect where probability density is highest -- typically at the nucleus for s-orbitals, or along the lobes for p/d/f-orbitals.</div>
+            </div>
+
+            <!-- 10. COORDINATE CONVENTION -->
+            <div class="math-section">
+                <h2>10. Coordinate System &amp; Spherical-to-Cartesian Conversion</h2>
+                <p>The simulation uses physics convention spherical coordinates with \(\theta\) measured from the +Y axis (polar) and \(\phi\) in the XZ plane:</p>
+                <div class="eq">\[x = r\sin\theta\cos\phi, \qquad y = r\cos\theta, \qquad z = r\sin\theta\sin\phi\]</div>
+                <p>The inverse transform is:</p>
+                <div class="eq">\[r = \sqrt{x^2 + y^2 + z^2}, \qquad \theta = \arccos\!\left(\frac{y}{r}\right), \qquad \phi = \text{atan2}(z, x)\]</div>
+
+                <h3>Implementation</h3>
+                <pre><code class="language-cpp">vec3 sphericalToCartesian(float r, float theta, float phi) {
+    float x = r * sin(theta) * cos(phi);
+    float y = r * cos(theta);
+    float z = r * sin(theta) * sin(phi);
+    return vec3(x, y, z);
+}</code></pre>
+            </div>
+
+            <!-- 11. RAYTRACING VS RASTERIZATION -->
+            <div class="math-section">
+                <h2>11. Raytracing vs Rasterization: Why C++ but not Web</h2>
+
+                <h3>What is rasterization (what this web app does)</h3>
+                <p>Rasterization projects each geometric primitive (triangle, point sprite) onto the screen and fills in pixels. It is the standard GPU pipeline:</p>
+                <ul>
+                    <li>Each particle is either a <strong>point sprite</strong> (a flat textured quad always facing the camera) or an <strong>instanced sphere mesh</strong> (polygon approximation).</li>
+                    <li>The GPU processes each primitive independently -- it does not know about other objects in the scene.</li>
+                    <li>There are no true shadows, no inter-object reflections, and no mathematical sphere intersections.</li>
+                    <li>Extremely fast: the GPU is purpose-built for this pipeline. 100k+ particles at 60 FPS.</li>
+                </ul>
+
+                <h3>What is raytracing (what the C++ program does)</h3>
+                <p>Raytracing works in the opposite direction. Instead of projecting geometry onto pixels, it shoots a <strong>mathematical ray from the camera through each pixel</strong> and tests what it hits:</p>
+                <div class="eq">\[\mathbf{r}(t) = \mathbf{o} + t\,\mathbf{d}, \qquad t \geq 0\]</div>
+                <p>where \(\mathbf{o}\) is the camera origin and \(\mathbf{d}\) is the ray direction for that pixel. For each ray, we test intersection against every sphere in the scene.</p>
+
+                <h3>Ray-sphere intersection</h3>
+                <p>A sphere with center \(\mathbf{c}\) and radius \(R\) satisfies \(|\mathbf{p} - \mathbf{c}|^2 = R^2\). Substituting the ray equation:</p>
+                <div class="eq">\[|\mathbf{o} + t\mathbf{d} - \mathbf{c}|^2 = R^2\]</div>
+                <p>Expanding with \(\mathbf{L} = \mathbf{o} - \mathbf{c}\):</p>
+                <div class="eq">\[(\mathbf{d} \cdot \mathbf{d})\,t^2 + 2(\mathbf{d} \cdot \mathbf{L})\,t + (\mathbf{L} \cdot \mathbf{L} - R^2) = 0\]</div>
+                <p>This is a quadratic in \(t\). The discriminant \(\Delta = b^2 - 4ac\) determines whether the ray hits:</p>
+                <ul>
+                    <li>\(\Delta < 0\): ray misses the sphere.</li>
+                    <li>\(\Delta \geq 0\): ray hits. The closest intersection is at \(t = \frac{-b - \sqrt{\Delta}}{2a}\). The surface normal at the hit point is \(\hat{\mathbf{n}} = \frac{\mathbf{p}_\text{hit} - \mathbf{c}}{R}\).</li>
+                </ul>
+
+                <h3>Per-pixel lighting</h3>
+                <p>At each hit point, the raytracer computes physically-based lighting:</p>
+                <div class="eq">\[I = k_a\,I_a + k_d\,(\hat{\mathbf{n}} \cdot \hat{\mathbf{l}})\,I_d + k_s\,(\hat{\mathbf{r}} \cdot \hat{\mathbf{v}})^\alpha\,I_s\]</div>
+                <p>where \(k_a, k_d, k_s\) are ambient/diffuse/specular coefficients, \(\hat{\mathbf{l}}\) is the light direction, \(\hat{\mathbf{r}}\) is the reflected light direction, and \(\hat{\mathbf{v}}\) is the view direction.</p>
+
+                <h3>Shadow rays</h3>
+                <p>After finding a hit point, a <strong>shadow ray</strong> is cast toward each light source. If any other sphere blocks the path, that light's contribution is zeroed out. This produces true cast shadows -- impossible with rasterization without extra passes.</p>
+
+                <h3>Implementation (GLSL fragment shader, runs per pixel)</h3>
+                <pre><code class="language-cpp">// For each pixel: cast ray, test ALL spheres
+vec3 L = ray_origin - sphere_center;
+float a = dot(ray_dir, ray_dir);
+float b = 2.0 * dot(ray_dir, L);
+float c = dot(L, L) - radius * radius;
+float discriminant = b * b - 4.0 * a * c;
+
+if (discriminant >= 0.0) {
+    float t = (-b - sqrt(discriminant)) / (2.0 * a);
+    vec3 hitPoint = ray_origin + t * ray_dir;
+    vec3 normal = normalize(hitPoint - sphere_center);
+
+    // Diffuse (Lambert)
+    float diff = max(dot(normal, lightDir), 0.0);
+    // Specular (Phong)
+    vec3 reflected = reflect(-lightDir, normal);
+    float spec = pow(max(dot(reflected, viewDir), 0.0), 32.0);
+
+    // Shadow ray: cast toward light, check all other spheres
+    bool inShadow = false;
+    for (int j = 0; j &lt; numSpheres; j++) {
+        if (j == i) continue;
+        if (intersectSphere(hitPoint, lightDir, spheres[j]))
+            inShadow = true;
+    }
+    color = ambient + (inShadow ? 0.0 : diff + spec);
+}</code></pre>
+
+                <h3>Why it works in C++ / native OpenGL but not in WebGL</h3>
+                <p>The key difference is the <strong>GPU shader model</strong> available:</p>
+                <ul>
+                    <li><strong>Native C++ with OpenGL 4.3+</strong>: The raytracer runs as a single full-screen quad. All sphere data (positions, radii, colors) is uploaded as a <strong>Shader Storage Buffer Object (SSBO)</strong> -- an arbitrary-length, random-access GPU buffer. The fragment shader loops over every sphere for every pixel. On a modern GPU with thousands of cores, this parallelizes across all pixels simultaneously.</li>
+                    <li><strong>WebGL (browsers)</strong>: Limited to OpenGL ES 3.0 equivalent. <strong>No SSBOs</strong>, no compute shaders, no raytracing extensions. You can approximate it with a data texture, but the texture fetch overhead and lack of hardware ray-scene intersection make it impractical for thousands of spheres in real time.</li>
+                    <li><strong>WebGPU</strong> (emerging standard): Adds compute shaders and storage buffers to the browser, making a fragment-shader raytracer feasible. However, WebGPU still lacks dedicated hardware ray-tracing cores (BVH traversal, ray-triangle intersection units) that modern desktop GPUs expose via Vulkan RT / DirectX Raytracing (DXR).</li>
+                </ul>
+                <p>The fundamental bottleneck is that raytracing is \(O(P \times S)\) where \(P\) is pixel count and \(S\) is sphere count. For a 1920x1080 display with 10,000 spheres, that is <strong>~20 billion</strong> ray-sphere intersection tests per frame. Native C++ with direct GPU access can sustain this; a browser JavaScript runtime with WebGL restrictions cannot.</p>
+
+                <div class="note">The "Lit Spheres" toggle in the simulation tab uses instanced mesh rasterization with standard lighting -- not raytracing. Each sphere is drawn as a polygon mesh with ambient + directional light, giving the appearance of 3D shading but without true shadows or per-pixel ray intersection math.</div>
+            </div>
+
+            <!-- 12. VISUALIZATION SHORTCUTS -->
+            <div class="math-section">
+                <h2>12. Visualization Shortcuts &amp; Approximations</h2>
+                <p>This simulation makes several deliberate departures from the exact quantum mechanics in order to produce a clear, readable visualization on consumer hardware. Each shortcut is documented here so the viewer understands exactly where physics ends and pedagogy begins.</p>
+
+                <h3>12.1 Orbital rotation speed -- compressed power law</h3>
+                <p>This is the most significant approximation in the simulation. The exact angular velocity from the probability current (Section 8.4) is:</p>
+                <div class="eq">\[\omega_{\text{exact}} = \frac{m}{r^2 \sin^2\!\theta}\]</div>
+                <p>The problem is the \(1/r^2\) radial dependence. For the \(n = 3\) orbital, sampled particle radii span \(r \in [1, \;\sim\!30\,a_0]\), producing an angular-velocity ratio of:</p>
+                <div class="eq">\[\frac{\omega(r=1)}{\omega(r=30)} = \frac{30^2}{1^2} = 900\]</div>
+                <p>At 60 FPS, the outer particles move \(\sim 0.06^\circ\) per frame -- completely invisible. Only the inner core appears to rotate, which misleadingly suggests that probability current is a local phenomenon. In reality, <strong>every particle with \(m \neq 0\) orbits</strong> -- just at vastly different rates.</p>
+
+                <p><strong>Our fix:</strong> replace the exponent on \(r\) with a compressed value \(\alpha = 0.6\):</p>
+                <div class="eq">\[\omega_{\text{vis}} = \frac{m \cdot C}{\left(\dfrac{r}{r_\text{ref}}\right)^\alpha \;\sin^2\!\theta \;\cdot\; r_\text{ref}}, \qquad \alpha = 0.6, \quad C = 1.5, \quad r_\text{ref} = 2n^2 a_0\]</div>
+                <p>This changes the speed ratio from 900:1 down to:</p>
+                <div class="eq">\[\frac{\omega_{\text{vis}}(r=1)}{\omega_{\text{vis}}(r=30)} = 30^{0.6} \approx 7.2\]</div>
+                <p>So inner particles still orbit noticeably faster than outer ones (preserving the qualitative \(1/r\) trend), but <strong>all particles visibly move</strong>, correctly conveying that the probability current permeates the entire orbital.</p>
+
+                <div class="note"><strong>What is preserved:</strong> the direction of rotation (sign of \(m\)), the axis of rotation (Y-axis / z-axis in physics convention), the fact that inner particles orbit faster, and the dependence on \(\sin^2\theta\) (equatorial particles fastest). <strong>What is exaggerated:</strong> the relative speed of outer particles. The C++ raytracer uses the exact \(\omega \propto 1/r^2\) formula.</div>
+
+                <h3>12.2 Angular velocity clamping</h3>
+                <p>Even with compression, particles very near the nucleus (\(r \to 0\)) or the poles (\(\sin\theta \to 0\)) can produce extreme angular velocities. We apply a hard clamp:</p>
+                <div class="eq">\[\omega_{\text{vis}} = \text{clamp}(\omega_{\text{vis}},\; -4.0,\; +4.0) \;\;\text{rad/frame-unit}\]</div>
+                <p>Without this cap, a handful of particles would whip around so fast they appear to flicker randomly, which is distracting and physically misleading. The clamp value of 4.0 rad/unit was chosen so the fastest particles complete roughly one revolution every 1.5 seconds at 60 FPS -- fast but smooth.</p>
+                <p>The pole singularity at \(\sin\theta = 0\) is additionally guarded by discarding any particle where \(\sin^2\theta < 10^{-4}\). In practice, the CDF-based sampling of \(\theta\) already suppresses pole particles (since \(|Y_l^m|^2 \propto \sin^{2|m|}\!\theta\)), so this threshold is rarely triggered.</p>
+
+                <h3>12.3 Color intensity scaling -- the \(5^n\) factor</h3>
+                <p>The true probability density \(|\psi_{nlm}|^2\) decreases dramatically with \(n\) because the orbital volume grows as \(\sim n^6\). Without correction, an \(n = 5\) orbital would appear nearly black. We multiply by an empirical boost:</p>
+                <div class="eq">\[I_{\text{display}} = |R_{nl}(r)|^2 \cdot |P_l^m(\cos\theta)|^2 \cdot S \cdot 5^n\]</div>
+                <p>The \(5^n\) compensates for the volume expansion so that every principal quantum number produces a similarly vivid heatmap. The user-adjustable Color Scale slider (\(S\)) provides further control. This is purely cosmetic -- the relative brightness distribution within a given orbital faithfully reflects \(|\psi|^2\).</p>
+
+                <h3>12.4 Finite particle count (Monte Carlo noise)</h3>
+                <p>The exact \(|\psi|^2\) is a continuous, smooth probability density. We represent it with a finite number of particles (default 100,000) sampled via inverse-transform / Monte Carlo methods. This introduces statistical noise:</p>
+                <ul>
+                    <li>Low-probability regions (nodes, outer tails) appear speckled rather than smooth.</li>
+                    <li>High-probability regions (lobes, inner shells) are well-resolved because more samples land there naturally.</li>
+                    <li>Increasing the particle count reduces noise but costs GPU performance.</li>
+                </ul>
+                <p>With 100k particles and additive blending, the central lobes appear bright and smooth while the outer halo has visible grain -- this is a direct consequence of the sampling method, not the physics.</p>
+
+                <h3>12.5 Additive blending (over-brightness)</h3>
+                <p>The renderer uses <code>THREE.AdditiveBlending</code>, which means overlapping particles add their colors together. In dense regions, this creates an artificial "glow" that is brighter than any single particle's color. The visual effect is attractive and helps the eye distinguish high-density from low-density regions, but it does not correspond to a physical quantity -- the true probability density at a point is not the sum of nearby particle brightnesses.</p>
+
+                <h3>12.6 Static radial/polar coordinates</h3>
+                <p>In the animation, each particle's \(r\) and \(\theta\) are fixed at their initial sampled values; only \(\phi\) evolves. This is physically justified: for a stationary state \(\psi_{nlm}\), the probability density \(|\psi|^2\) is time-independent. The probability <em>current</em> is purely azimuthal (Section 8.2), so there is no net radial or polar drift. However, in a real quantum system the electron is not a classical point particle tracing an orbit -- it is a standing wave. The particle animation is a pedagogical metaphor for probability flow, not a literal trajectory.</p>
+
+                <h3>12.7 Summary table</h3>
+                <table style="width:100%;border-collapse:collapse;margin:12px 0;font-size:13px;">
+                    <thead>
+                        <tr style="border-bottom:1px solid #30363d;text-align:left;">
+                            <th style="padding:6px 10px;">Approximation</th>
+                            <th style="padding:6px 10px;">Exact value</th>
+                            <th style="padding:6px 10px;">What we use</th>
+                            <th style="padding:6px 10px;">Why</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr style="border-bottom:1px solid #21262d;">
+                            <td style="padding:6px 10px;">Radial exponent in \(\omega\)</td>
+                            <td style="padding:6px 10px;">\(\alpha = 2.0\)</td>
+                            <td style="padding:6px 10px;">\(\alpha = 0.6\)</td>
+                            <td style="padding:6px 10px;">Outer particles visible</td>
+                        </tr>
+                        <tr style="border-bottom:1px solid #21262d;">
+                            <td style="padding:6px 10px;">Speed multiplier \(C\)</td>
+                            <td style="padding:6px 10px;">\(C = 1\) (atomic units)</td>
+                            <td style="padding:6px 10px;">\(C = 1.5\)</td>
+                            <td style="padding:6px 10px;">Perceptible rotation at 60 FPS</td>
+                        </tr>
+                        <tr style="border-bottom:1px solid #21262d;">
+                            <td style="padding:6px 10px;">\(\omega\) clamp</td>
+                            <td style="padding:6px 10px;">None (diverges at origin/poles)</td>
+                            <td style="padding:6px 10px;">\(|\omega| \leq 4.0\)</td>
+                            <td style="padding:6px 10px;">Prevents flicker</td>
+                        </tr>
+                        <tr style="border-bottom:1px solid #21262d;">
+                            <td style="padding:6px 10px;">Color intensity</td>
+                            <td style="padding:6px 10px;">\(|\psi|^2\)</td>
+                            <td style="padding:6px 10px;">\(|\psi|^2 \cdot S \cdot 5^n\)</td>
+                            <td style="padding:6px 10px;">Visibility at high \(n\)</td>
+                        </tr>
+                        <tr style="border-bottom:1px solid #21262d;">
+                            <td style="padding:6px 10px;">Blending</td>
+                            <td style="padding:6px 10px;">Point samples of \(|\psi|^2\)</td>
+                            <td style="padding:6px 10px;">Additive (colors sum)</td>
+                            <td style="padding:6px 10px;">Natural glow in dense regions</td>
+                        </tr>
+                        <tr>
+                            <td style="padding:6px 10px;">Particle motion</td>
+                            <td style="padding:6px 10px;">Standing wave (no trajectories)</td>
+                            <td style="padding:6px 10px;">Point particles orbiting</td>
+                            <td style="padding:6px 10px;">Visualize probability current</td>
+                        </tr>
+                    </tbody>
+                </table>
+
+                <div class="note"><strong>The native C++ raytracer uses none of these shortcuts</strong> for the rotation speed -- it applies the exact \(\omega = m/(r^2\sin^2\theta)\) formula. The color and blending approximations are present in both renderers. If you want the physically exact animation, toggle on Ray Tracing to launch the C++ window.</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== SCRIPTS ==================== -->
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.162.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.162.0/examples/jsm/"
+        }
+    }
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/cpp.min.js"></script>
+
+    <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+    // ==================== TABS ====================
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+            btn.classList.add('active');
+            document.getElementById(btn.dataset.tab).classList.add('active');
+            if (btn.dataset.tab === 'tab-sim') resize();
+        });
+    });
+
+    // Render LaTeX and syntax highlight
+    renderMathInElement(document.getElementById('tab-math'), {
+        delimiters: [
+            { left: '\\[', right: '\\]', display: true },
+            { left: '\\(', right: '\\)', display: false }
+        ],
+        throwOnError: false
+    });
+    hljs.highlightAll();
+
+    // ==================== PHYSICS ====================
+    const a0 = 1.0;
+    function factorial(n) { if (n <= 1) return 1; let r = 1; for (let i = 2; i <= n; i++) r *= i; return r; }
+
+    function buildRadialCDF(n, l) {
+        const N = 4096, rMax = 10.0 * n * n * a0, dr = rMax / (N - 1);
+        const cdf = new Float64Array(N); let sum = 0;
+        for (let i = 0; i < N; i++) {
+            const r = i * dr, rho = 2.0 * r / (n * a0);
+            const k = n - l - 1, alpha = 2 * l + 1;
+            let L = 1.0;
+            if (k === 1) L = 1.0 + alpha - rho;
+            else if (k > 1) { let Lm2 = 1.0, Lm1 = 1.0 + alpha - rho; for (let j = 2; j <= k; j++) { L = ((2*j-1+alpha-rho)*Lm1-(j-1+alpha)*Lm2)/j; Lm2=Lm1; Lm1=L; } }
+            const norm = Math.pow(2.0/(n*a0),3)*factorial(n-l-1)/(2.0*n*factorial(n+l));
+            const R = Math.sqrt(norm)*Math.exp(-rho/2.0)*Math.pow(rho,l)*L;
+            sum += r*r*R*R; cdf[i] = sum;
+        }
+        for (let i = 0; i < N; i++) cdf[i] /= sum;
+        return { cdf, rMax, N };
+    }
+    function buildThetaCDF(l, m) {
+        const absM = Math.abs(m), N = 2048, dt = Math.PI/(N-1);
+        const cdf = new Float64Array(N); let sum = 0;
+        for (let i = 0; i < N; i++) {
+            const theta = i*dt, x = Math.cos(theta);
+            let Pmm = 1.0;
+            if (absM > 0) { let s = Math.sqrt((1-x)*(1+x)), f = 1; for (let j = 1; j <= absM; j++) { Pmm *= -f*s; f += 2; } }
+            let Plm;
+            if (l === absM) Plm = Pmm;
+            else { let Pm1m = x*(2*absM+1)*Pmm; if (l===absM+1) Plm=Pm1m; else { for (let ll=absM+2;ll<=l;ll++) { const P=((2*ll-1)*x*Pm1m-(ll+absM-1)*Pmm)/(ll-absM); Pmm=Pm1m; Pm1m=P; } Plm=Pm1m; } }
+            sum += Math.sin(theta)*Plm*Plm; cdf[i] = sum;
+        }
+        for (let i = 0; i < N; i++) cdf[i] /= sum;
+        return { cdf, N };
+    }
+    function sampleCDF(cdf, maxVal, N) {
+        const u = Math.random(); let lo = 0, hi = N-1;
+        while (lo < hi) { const mid = (lo+hi)>>1; if (cdf[mid]<u) lo=mid+1; else hi=mid; }
+        return lo * (maxVal/(N-1));
+    }
+    function computeIntensity(r, theta, n, l, m) {
+        const absM = Math.abs(m), rho = 2*r/(n*a0), k = n-l-1, alpha = 2*l+1;
+        let L = 1.0;
+        if (k===1) L=1+alpha-rho; else if (k>1) { let Lm2=1,Lm1=1+alpha-rho; for (let j=2;j<=k;j++) { L=((2*j-1+alpha-rho)*Lm1-(j-1+alpha)*Lm2)/j; Lm2=Lm1; Lm1=L; } }
+        const norm = Math.pow(2/(n*a0),3)*factorial(n-l-1)/(2*n*factorial(n+l));
+        const R = Math.sqrt(norm)*Math.exp(-rho/2)*Math.pow(rho,l)*L;
+        const radial = R*R;
+        const x = Math.cos(theta);
+        let Pmm = 1.0;
+        if (absM>0) { let s=Math.sqrt((1-x)*(1+x)),f=1; for (let j=1;j<=absM;j++) { Pmm*=-f*s; f+=2; } }
+        let Plm;
+        if (l===absM) Plm=Pmm; else { let Pm1m=x*(2*absM+1)*Pmm; if (l===absM+1) Plm=Pm1m; else { for (let ll=absM+2;ll<=l;ll++) { const P=((2*ll-1)*x*Pm1m-(ll+absM-1)*Pmm)/(ll-absM); Pmm=Pm1m; Pm1m=P; } Plm=Pm1m; } }
+        return radial*Plm*Plm;
+    }
+    function heatmapFire(v) {
+        v = Math.max(0,Math.min(1,v));
+        const c=[[0,0,0],[.5,0,.99],[.8,0,0],[1,.5,0],[1,1,0],[1,1,1]];
+        const s=v*(c.length-1), i=Math.min(Math.floor(s),c.length-2), t=s-i;
+        return [c[i][0]+t*(c[i+1][0]-c[i][0]), c[i][1]+t*(c[i+1][1]-c[i][1]), c[i][2]+t*(c[i+1][2]-c[i][2])];
+    }
+
+    // ==================== STATE ====================
+    let qn = { n:2, l:1, m:0 }, colorScale=3, numParticles=100000;
+    let clipValues = { x:0, y:0, z:0 }, needsRegen = true;
+    // raytraceOn no longer used for rendering -- toggle launches native C++ window
+
+    // ==================== THREE.JS ====================
+    const canvas = document.getElementById('viewport');
+    const viewportWrap = canvas.parentElement;
+    const scene = new THREE.Scene();
+    const camera3 = new THREE.PerspectiveCamera(45, 1, 0.1, 2000);
+    camera3.position.set(30, 20, 40);
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer.setClearColor(0x0d1117, 1);
+    renderer.localClippingEnabled = true;
+
+    // CSS2D label renderer
+    const labelRenderer = new CSS2DRenderer();
+    labelRenderer.domElement.style.position = 'absolute';
+    labelRenderer.domElement.style.top = '0';
+    labelRenderer.domElement.style.left = '0';
+    labelRenderer.domElement.style.pointerEvents = 'none';
+    viewportWrap.appendChild(labelRenderer.domElement);
+
+    const controls = new OrbitControls(camera3, canvas);
+    controls.enableDamping = true; controls.dampingFactor = 0.08;
+
+    // Clipping planes
+    const clipPlanes = [
+        new THREE.Plane(new THREE.Vector3(-1,0,0), 1e6),
+        new THREE.Plane(new THREE.Vector3(0,-1,0), 1e6),
+        new THREE.Plane(new THREE.Vector3(0,0,-1), 1e6)
+    ];
+
+    // ---- Grid ----
+    const gridHelper = new THREE.GridHelper(100, 6, 0x282840, 0x1c1c30);
+    scene.add(gridHelper);
+
+    // ---- Colored Axes + Labels ----
+    const axLen = 55;
+    const axisData = [
+        { dir: [1,0,0], color: 0xef4444, label: 'X' },
+        { dir: [0,1,0], color: 0x22c55e, label: 'Y' },
+        { dir: [0,0,1], color: 0x3b82f6, label: 'Z' }
+    ];
+    axisData.forEach(({ dir, color, label }) => {
+        const mat = new THREE.LineBasicMaterial({ color, linewidth: 2 });
+        const pts = [
+            new THREE.Vector3(-dir[0]*axLen, -dir[1]*axLen, -dir[2]*axLen),
+            new THREE.Vector3(dir[0]*axLen, dir[1]*axLen, dir[2]*axLen)
+        ];
+        scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat));
+
+        // CSS2D label at positive end
+        const div = document.createElement('div');
+        div.textContent = label;
+        div.style.cssText = `color:#${color.toString(16).padStart(6,'0')};font-size:13px;font-weight:700;text-shadow:0 0 4px rgba(0,0,0,0.8);`;
+        const obj = new CSS2DObject(div);
+        obj.position.set(dir[0]*(axLen+3), dir[1]*(axLen+3), dir[2]*(axLen+3));
+        scene.add(obj);
+    });
+
+    // ---- Point Cloud ----
+    let pointCloud = null;
+
+    // ---- Per-particle angular velocities for probability current ----
+    let particleOmega = null;   // Float32Array of angular velocity per particle
+    let activeParticleCount = 0;
+
+    function generateParticles() {
+        const { n, l, m } = qn;
+        const rCDF = buildRadialCDF(n, l), tCDF = buildThetaCDF(l, m);
+        const N = numParticles;
+        activeParticleCount = N;
+
+        const positions = new Float32Array(N * 3);
+        const colors = new Float32Array(N * 3);
+        particleOmega = new Float32Array(N);
+
+        for (let i = 0; i < N; i++) {
+            const r = sampleCDF(rCDF.cdf, rCDF.rMax, rCDF.N);
+            const theta = sampleCDF(tCDF.cdf, Math.PI, tCDF.N);
+            const phi = Math.random() * 2 * Math.PI;
+            positions[i*3]   = r * Math.sin(theta) * Math.cos(phi);
+            positions[i*3+1] = r * Math.cos(theta);
+            positions[i*3+2] = r * Math.sin(theta) * Math.sin(phi);
+
+            // --- Probability current from Wysin (2011) ---
+            // The exact angular velocity is:  omega = hbar * m / (m_e * r^2 * sin^2(theta))
+            // In atomic units (hbar=1, m_e=1): omega_exact = m / (r^2 * sin^2(theta))
+            //
+            // Problem: omega ~ 1/r^2 means particles at large r barely move visually.
+            // Solution: use a compressed power law that preserves direction & ordering
+            // but reduces the dynamic range so ALL particles visibly rotate:
+            //   omega_vis = sign(m) * C * (|m| / (r^alpha * sin^2(theta)))
+            // with alpha=0.6 (instead of 2) to compress the radial falloff.
+            //
+            // Reference radius r_ref = 2*n^2*a0 (classical turning point)
+            // This gives inner particles ~4x faster than outer particles (not 900x).
+            const sinT = Math.sin(theta);
+            const sin2T = sinT * sinT;
+            const rRef = 2 * n * n * a0;
+            const alpha = 0.6;  // compressed exponent (exact physics would be 2.0)
+            const baseFactor = 1.5;  // visual speed multiplier
+            if (sin2T > 1e-4 && r > 1e-4) {
+                // Compressed angular velocity: preserves sign, direction, relative ordering
+                const rNorm = r / rRef;  // normalize by orbital scale
+                const omegaPhys = m / (Math.pow(rNorm, alpha) * sin2T);
+                particleOmega[i] = omegaPhys * baseFactor / rRef;
+            } else {
+                particleOmega[i] = 0;
+            }
+            // Gentle clamp -- allows wide range but prevents instability
+            particleOmega[i] = Math.max(-4.0, Math.min(4.0, particleOmega[i]));
+
+            const intensity = computeIntensity(r, theta, n, l, m) * colorScale * Math.pow(5, n);
+            const c = heatmapFire(Math.min(1, intensity));
+            colors[i*3] = c[0]; colors[i*3+1] = c[1]; colors[i*3+2] = c[2];
+        }
+
+        if (pointCloud) { scene.remove(pointCloud); pointCloud.geometry.dispose(); pointCloud.material.dispose(); pointCloud = null; }
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        pointCloud = new THREE.Points(geom, new THREE.PointsMaterial({
+            size: Math.max(0.15, 0.08*qn.n), vertexColors: true,
+            blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
+            sizeAttenuation: true, clippingPlanes: clipPlanes
+        }));
+        scene.add(pointCloud);
+
+        camera3.position.setLength(Math.max(rCDF.rMax * 1.2, 20));
+        controls.update();
+    }
+
+    // ---- Animate probability current (orbital rotation when m != 0) ----
+    function animateParticles(dt) {
+        if (qn.m === 0 || !particleOmega || !pointCloud) return;
+        const pos = pointCloud.geometry.attributes.position.array;
+        for (let i = 0; i < activeParticleCount; i++) {
+            const omega = particleOmega[i];
+            if (Math.abs(omega) < 1e-6) continue;
+            const dphi = omega * dt;
+            const cos_d = Math.cos(dphi), sin_d = Math.sin(dphi);
+            const x = pos[i*3], z = pos[i*3+2];
+            pos[i*3]   = x * cos_d - z * sin_d;
+            pos[i*3+2] = x * sin_d + z * cos_d;
+        }
+        pointCloud.geometry.attributes.position.needsUpdate = true;
+    }
+
+    function updateClipping() {
+        const maxR = 10*qn.n*qn.n*a0*0.5;
+        ['x','y','z'].forEach((ax,i) => {
+            clipPlanes[i].constant = Math.abs(clipValues[ax]) < 0.01 ? 1e6 : -clipValues[ax]*maxR;
+        });
+    }
+
+    // ---- Ray Tracing Toggle (launches native C++ window) ----
+    document.getElementById('rt-toggle').addEventListener('change', async (e) => {
+        const on = e.target.checked;
+        const label = document.getElementById('rt-label');
+        const info = document.getElementById('rt-info');
+
+        if (on) {
+            label.textContent = '...';
+            label.className = 'rt-status off';
+            try {
+                const resp = await fetch('/launch-raytracer', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ n: qn.n, l: qn.l, m: qn.m, N: 10000 })
+                });
+                const data = await resp.json();
+                if (data.status === 'launched') {
+                    label.textContent = 'ON';
+                    label.className = 'rt-status on';
+                    info.style.display = 'block';
+                } else {
+                    label.textContent = 'ERR';
+                    label.className = 'rt-status off';
+                    e.target.checked = false;
+                    console.error('Raytracer launch failed:', data.error);
+                }
+            } catch (err) {
+                label.textContent = 'ERR';
+                label.className = 'rt-status off';
+                e.target.checked = false;
+                console.error('Could not reach server:', err);
+            }
+        } else {
+            try {
+                await fetch('/kill-raytracer', { method: 'POST' });
+            } catch (err) { /* ignore */ }
+            label.textContent = 'OFF';
+            label.className = 'rt-status off';
+            info.style.display = 'none';
+        }
+    });
+
+    // ==================== UI ====================
+    function syncSliderRanges() {
+        const sL = document.getElementById('s-l'), sM = document.getElementById('s-m');
+        sL.max = qn.n-1; if (qn.l > qn.n-1) { qn.l = qn.n-1; sL.value = qn.l; }
+        sM.min = -qn.l; sM.max = qn.l;
+        if (qn.m > qn.l) { qn.m = qn.l; sM.value = qn.m; }
+        if (qn.m < -qn.l) { qn.m = -qn.l; sM.value = qn.m; }
+        document.getElementById('v-n').textContent = qn.n;
+        document.getElementById('v-l').textContent = qn.l;
+        document.getElementById('v-m').textContent = qn.m;
+    }
+    function bindSlider(id, valId, fn) {
+        const sl = document.getElementById(id), vl = document.getElementById(valId);
+        sl.addEventListener('input', () => { const v = parseFloat(sl.value); vl.textContent = v%1===0?v:v.toFixed(1); fn(v); });
+    }
+    bindSlider('s-n','v-n', v=>{qn.n=v;syncSliderRanges();needsRegen=true;});
+    bindSlider('s-l','v-l', v=>{qn.l=v;syncSliderRanges();needsRegen=true;});
+    bindSlider('s-m','v-m', v=>{qn.m=v;needsRegen=true;});
+    bindSlider('s-cs','v-cs', v=>{colorScale=v;needsRegen=true;});
+    bindSlider('s-np','v-np', v=>{numParticles=v;needsRegen=true;});
+    bindSlider('s-cx','v-cx', v=>{clipValues.x=v;updateClipping();});
+    bindSlider('s-cy','v-cy', v=>{clipValues.y=v;updateClipping();});
+    bindSlider('s-cz','v-cz', v=>{clipValues.z=v;updateClipping();});
+
+    // ==================== RESIZE ====================
+    function resize() {
+        const w = viewportWrap.clientWidth, h = viewportWrap.clientHeight;
+        renderer.setSize(w, h); renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        labelRenderer.setSize(w, h);
+        camera3.aspect = w/h; camera3.updateProjectionMatrix();
+    }
+    window.addEventListener('resize', resize); resize();
+
+    // ==================== RENDER LOOP ====================
+    let regenTimeout = null;
+    function scheduleRegen() {
+        if (regenTimeout) clearTimeout(regenTimeout);
+        document.getElementById('gen-overlay').style.display = 'block';
+        regenTimeout = setTimeout(() => {
+            generateParticles(); updateClipping();
+            document.getElementById('gen-overlay').style.display = 'none';
+            needsRegen = false;
+        }, 50);
+    }
+    syncSliderRanges(); generateParticles(); updateClipping();
+
+    const clock = new THREE.Clock();
+    function animate() {
+        requestAnimationFrame(animate);
+        const dt = clock.getDelta();
+        if (needsRegen) { needsRegen = false; scheduleRegen(); }
+        // Animate probability current flow (orbital motion when m != 0)
+        animateParticles(dt);
+        controls.update();
+        renderer.render(scene, camera3);
+        labelRenderer.render(scene, camera3);
+    }
+    animate();
+    </script>
+</body>
+</html>

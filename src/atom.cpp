@@ -32,7 +32,7 @@ struct Engine {
         }
 
         // --- Create Window ---
-        window = glfwCreateWindow(WIDTH, HEIGHT, "2D atom sim by kavan", nullptr, nullptr);
+        window = glfwCreateWindow(WIDTH, HEIGHT, "2D atom sim by Shanmu R", nullptr, nullptr);
         if (!window) {
             cerr << "failed to create window, LOLOLOL";
             glfwTerminate();
@@ -40,6 +40,8 @@ struct Engine {
         }
 
         glfwMakeContextCurrent(window);
+        glewExperimental = GL_TRUE;
+        glewInit();
         int fbWidth, fbHeight;
         glfwGetFramebufferSize(window, &fbWidth, &fbHeight);
         glViewport(0, 0, fbWidth, fbHeight);

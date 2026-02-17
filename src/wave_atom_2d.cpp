@@ -32,7 +32,7 @@ struct Engine {
         }
 
         // --- Create Window ---
-        window = glfwCreateWindow(WIDTH, HEIGHT, "2D atom sim by kavan", nullptr, nullptr);
+        window = glfwCreateWindow(WIDTH, HEIGHT, "2D atom sim by Shanmu R", nullptr, nullptr);
         if (!window) {
             cerr << "failed to create window, LOLOLOL";
             glfwTerminate();
